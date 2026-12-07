@@ -42,13 +42,18 @@
 /* --- 2. a finger ---------------------------------------------------------- */
 @media (hover: none) and (pointer: coarse) {
   /* Safari zooms the whole page into any field set under 16px the moment it
-     is tapped, and leaves you to pinch back out. 16px is the line. */
-  input:not([type='checkbox']):not([type='radio']):not([type='range']),
-  textarea,
-  select,
-  [contenteditable='true'],
-  .cm-content {
-    font-size: 16px !important;
+     is tapped, and leaves you to pinch back out. 16px is the line. Only
+     Safari on iOS does this — Android never zooms into a field — so only it
+     pays for it (-webkit-touch-callout exists nowhere else): on an Android
+     tablet every field grew a size and the short ones cut their text off. */
+  @supports (-webkit-touch-callout: none) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']),
+    textarea,
+    select,
+    [contenteditable='true'],
+    .cm-content {
+      font-size: 16px !important;
+    }
   }
 
   /* What only ever appeared under a mouse is simply there. */

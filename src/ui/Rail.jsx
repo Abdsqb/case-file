@@ -173,8 +173,11 @@ export function RailLine({ data, now, tone, height: tall = 64, unit = 'entries',
       <div
         className="railbars__plot"
         ref={ref}
-        onMouseMove={(e) => pick(e.clientX)}
-        onMouseLeave={() => setHot(null)}
+        /* Pointer events, so a finger scrubs along it as a mouse does (the plot
+           leaves vertical drags to the page). A mouse leaving clears the
+           reading; a finger lifting leaves it where it was put. */
+        onPointerMove={(e) => pick(e.clientX)}
+        onPointerLeave={(e) => { if (e.pointerType === 'mouse') setHot(null) }}
         onClick={(e) => pick(e.clientX)}
         role="img"
         aria-label={label || `${total} ${unit} over ${n} days`}

@@ -7787,7 +7787,10 @@ html[data-mouse] .entry:has(:focus-visible) .entry__more :is(.entry__cluster, .e
 .sp-tile.is-planned  { border-color: var(--text-faint); background: var(--accent-faint); }
 .sp-tile.is-todo     { border: 1px dashed var(--border-strong); }
 .sp-tile:hover { outline: 2px solid var(--surface, #0B0B10); outline-offset: 0; transform: translateY(-1px); }
-.sp-tile:hover::after {
+/* Under a finger, the note shows while the tile is held, as a tooltip does
+   on a phone, and goes when it lifts. */
+.sp-tile:hover::after,
+html:not([data-mouse]) .sp-tile:active::after {
   content: attr(data-tip);
   position: absolute;
   bottom: calc(100% + 8px);

@@ -563,23 +563,46 @@ function Board({ board, edit }) {
   }, [zoomAt, moveTo])
 
   /* Dragging the background pans; two fingers pinch. A card, a button or a
-     field keeps its own pointer. */
+     field keeps its own pointer — except under a finger: a board of cards is
+     mostly card, and the canvas takes every touch for itself (touch-action:
+     none), so a finger on a card that could not pan would move nothing at all.
+     There a card is a pan once the finger travels, and a tap (the caret, the
+     keyboard) if it lifts where it landed. The card being written keeps its
+     finger, and buttons keep theirs everywhere. */
   const pointers = useRef(new Map())
   const gesture = useRef(null)
-  const onPointerDown = (e) => {
-    if (e.target.closest('.plan-card, .plan-add, .plan-insert, .plan-zoom, button, input, textarea')) return
-    /* A drag on the background is a pan, never a text selection: without
-       this the browser selected every card's words as the pointer swept. */
-    e.preventDefault()
+  const tapText = useRef(null)
+  const onClick = () => {
+    const text = tapText.current
+    tapText.current = null
+    if (!text) return
+    text.focus()
+    text.setSelectionRange(text.value.length, text.value.length)
+  }
+  const startPan = () => {
     document.getSelection()?.removeAllRanges()
     if (portRef.current.contains(document.activeElement)) document.activeElement.blur()
     portRef.current.classList.add('is-panning')
-    portRef.current.setPointerCapture(e.pointerId)
+  }
+  const onPointerDown = (e) => {
+    tapText.current = null
+    const onCard = e.target.closest('.plan-card, .plan-add, .plan-insert, .plan-zoom, button, input, textarea')
+    const finger = e.pointerType !== 'mouse'
+    if (onCard && (!finger || e.target === document.activeElement
+      || e.target.closest('button, input, select, a, .plan-zoom, .plan-insert, .plan-add, .plan-side, [role="menu"]'))) return
+    if (!onCard) {
+      /* A drag on the background is a pan, never a text selection: without
+         this the browser selected every card's words as the pointer swept. */
+      e.preventDefault()
+      startPan()
+      portRef.current.setPointerCapture(e.pointerId)
+    }
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     const pts = [...pointers.current.values()]
     const v = viewRef.current
-    if (pts.length === 1) gesture.current = { kind: 'pan', x0: e.clientX, y0: e.clientY, v }
+    if (pts.length === 1) gesture.current = { kind: onCard ? 'tap' : 'pan', x0: e.clientX, y0: e.clientY, v, on: e.target }
     else if (pts.length === 2) {
+      startPan()
       const r = portRef.current.getBoundingClientRect()
       const [a, b] = pts
       gesture.current = {
@@ -596,6 +619,12 @@ function Board({ board, edit }) {
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     const g = gesture.current
     if (!g) return
+    if (g.kind === 'tap') {
+      /* A finger that set down on a card: still a tap until it travels. */
+      if (Math.hypot(e.clientX - g.x0, e.clientY - g.y0) < 8) return
+      g.kind = 'pan'
+      startPan()
+    }
     if (g.kind === 'pan') {
       moveTo({ ...g.v, x: g.v.x + e.clientX - g.x0, y: g.v.y + e.clientY - g.y0 })
     } else {
@@ -605,6 +634,14 @@ function Board({ board, edit }) {
     }
   }
   const onPointerUp = (e) => {
+    /* A tap on a card's edge, around its words rather than on them, opens
+       the words for writing, caret at the end — the card is one box. On the
+       click that follows, not now: the tap's own mousedown comes after this
+       and would take the focus straight back off. */
+    const g = gesture.current
+    if (g?.kind === 'tap' && e.type === 'pointerup' && g.on.tagName !== 'TEXTAREA') {
+      tapText.current = g.on.closest('.plan-card')?.querySelector('textarea.plan-card__title') || null
+    }
     pointers.current.delete(e.pointerId)
     const pts = [...pointers.current.values()]
     gesture.current = pts.length === 1 ? { kind: 'pan', x0: pts[0].x, y0: pts[0].y, v: viewRef.current } : null
@@ -764,6 +801,7 @@ function Board({ board, edit }) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onClick={onClick}
     >
       <div ref={dotsRef} className="planboard__dots" aria-hidden="true" />
       <div ref={stageRef} className="planboard__stage">

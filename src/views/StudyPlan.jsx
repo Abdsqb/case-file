@@ -634,8 +634,9 @@ function RailGpa({ plan }) {
       <div
         className="sp-railgpa__plot"
         ref={boxRef}
-        onMouseMove={(e) => pick(e.clientX)}
-        onMouseLeave={() => setHover(null)}
+        /* A finger scrubs it as a mouse does; lifting leaves the reading. */
+        onPointerMove={(e) => pick(e.clientX)}
+        onPointerLeave={(e) => { if (e.pointerType === 'mouse') setHover(null) }}
         onClick={(e) => pick(e.clientX)}
         role="img"
         aria-label={series.map((p) => `${p.label}: term ${p.term.toFixed(2)}, overall ${p.cum.toFixed(2)}`).join('; ')}

@@ -18,6 +18,10 @@ import "@fontsource/instrument-serif/400.css";
 import "@fontsource/instrument-serif/400-italic.css";
 import React from "react";
 import ReactDOM from "react-dom/client";
+/* Before anything renders: which pointer is in use (data-mouse, which the
+   hover styles wait on) and the touch screen's own habits (long press). */
+import "./lib/pointer.js";
+import "./lib/touch.js";
 import App from "./App";
 import AuthGate from "./ui/SignIn.jsx";
 

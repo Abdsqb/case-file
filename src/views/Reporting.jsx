@@ -369,7 +369,18 @@ function WorkloadBars({ bars }) {
   const base = y(0)
 
   return (
-    <div className="wbars" ref={ref} onMouseLeave={() => setHover(null)}>
+    <div
+      className="wbars"
+      ref={ref}
+      onMouseLeave={() => setHover(null)}
+      /* A finger sliding along the bars reads each in turn, as a mouse does by
+         passing over them (the chart leaves vertical drags to the page). */
+      onPointerMove={(e) => {
+        if (e.pointerType === 'mouse' || !slot) return
+        const i = Math.floor((e.clientX - e.currentTarget.getBoundingClientRect().left - pad.l) / slot)
+        if (i >= 0 && i < bars.length) setHover(i)
+      }}
+    >
       {w ? (
         <svg width={w} height={H} role="img" aria-label={bars.map((b) => `${b.tip}: ${b.value}`).join(', ')}>
           {ticks.map((v) => (

@@ -2169,3 +2169,94 @@ textarea.plan-card__title:focus { outline: none; box-shadow: none; }
 @media (prefers-reduced-motion: reduce) {
   .sb__chev, .sb__fold { transition: none; }
 }
+
+/* --------------------------------------------------------------------------
+   19. A FINGER
+   What the Linear layer needs under a touch screen — a tablet gets the
+   desktop layout, so none of the phone's rules reach it. Nothing here is
+   drawn: the controls look exactly as they do under a mouse. What changes is
+   where a finger can land on them, what a long press does, and that a tap
+   leaves nothing behind.
+
+   The hover looks themselves are handled at build time
+   (scripts/postcss-hover-gate.js): only under a mouse, and the same look as a
+   press under a finger.
+
+   Each rule waits on html:not([data-mouse]) as well as the query: a laptop
+   with a touch screen reports a coarse pointer with a mouse in the hand, and
+   keeps the desktop behaviour while the mouse is what is moving
+   (lib/pointer.js).
+   -------------------------------------------------------------------------- */
+
+/* Android draws a grey box over whatever is tapped. The controls have their
+   own pressed look now; the box only says the page is a web page. */
+html { -webkit-tap-highlight-color: transparent; }
+
+@media (pointer: coarse) {
+  /* A long press on a control selects the word under the finger (and on a
+     link, opens the browser's menu — lib/touch.js stops that). Controls and
+     the app's own chrome are not text to copy; what is written in a field or
+     an editor, and everything that is read, still is. Weightless (:where),
+     so a rule that already decides selection or touch-action for its own
+     gesture — the to-do's swipe, the deck's — still decides it. */
+  :where(html:not([data-mouse])) :where(
+    button, a[href], label, summary,
+    [role='button'], [role='tab'], [role='option'], [role='menuitem'], [role='switch'], [role='checkbox'],
+    .sb, .pagebar, .rail__seg, .dash__tabs, .segmented, .wbars, .railbars__plot, .sp-railgpa__plot,
+    .sched__block, .duetag, .enttag, .plan-zoom
+  ) {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  :where(html:not([data-mouse])) :where(input, textarea, [contenteditable='true'], .cm-content) {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  /* No wait to see whether a tap is the first of a double-tap zoom. */
+  :where(html:not([data-mouse])) :where(button, a[href], label, summary, select, [role='button'], [role='tab'], [role='option']) {
+    touch-action: manipulation;
+  }
+
+  /* Reach. A fingertip is about 40px across; these are drawn smaller, and
+     keep their size. Each gets an invisible margin that answers taps,
+     spread only where it meets nothing else that is tappable (the
+     segmented rows grow up and down, not into each other). :where() keeps
+     the shared rule weightless, so the per-control reach below it wins. */
+  html:not([data-mouse]) :where(.pagebar__rail, .rail__segitem, .dash__tab, .plan-zoom button, .sp-tile) { position: relative; }
+  html:not([data-mouse]) :where(.pagebar__rail, .rail__segitem, .dash__tab, .plan-zoom button, .plan-side, .plan-insert, .sp-tile)::before {
+    content: '';
+    position: absolute;
+    inset: -9px -1px;
+  }
+  html:not([data-mouse]) .pagebar__rail::before { inset: -8px; }
+  html:not([data-mouse]) :is(.plan-side, .plan-insert)::before { inset: -12px; border-radius: 50%; }
+  html:not([data-mouse]) .sp-tile::before { inset: -10px -2px; }
+  /* The tabs' strip scrolls sideways on a phone, and a scroller clips
+     whatever reaches past it. Wider than a phone, the tabs fit. */
+  @media (min-width: 641px) {
+    html:not([data-mouse]) .dash__tabs { overflow: visible; }
+  }
+  /* A text line as the target: taller by padding, handed straight back by
+     a negative margin, so nothing moves. */
+  html:not([data-mouse]) .themefield__hex { padding-block: 10px; margin-block: -10px; }
+
+  /* The contrast slider is a 4px line, and was its own target. The input is
+     the height of a fingertip now and transparent; the line is drawn on its
+     track instead, the same 4px, centred, with the same rounded ends. */
+  html:not([data-mouse]) .themefield--range input[type='range'] {
+    height: 28px;
+    margin-block: -12px;
+    background: transparent;
+  }
+  html:not([data-mouse]) .themefield--range input[type='range']::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(to right, var(--accent) var(--fill, 0%), rgba(var(--ink-rgb), 0.12) var(--fill, 0%));
+  }
+  html:not([data-mouse]) .themefield--range input[type='range']::-webkit-slider-thumb { margin-top: -5px; }
+
+  /* The charts read under a finger sliding along them (Rail.jsx,
+     Reporting.jsx, StudyPlan.jsx); up and down still scrolls the page. */
+  html:not([data-mouse]) .wbars { touch-action: pan-y; }
+}

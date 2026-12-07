@@ -10,6 +10,13 @@
 
 const root = document.documentElement;
 
+/* A machine that says it has a fine pointer that hovers is a mouse until a
+   finger says otherwise, from the first frame — the hover looks are gated on
+   data-mouse (scripts/postcss-hover-gate.js), and a desktop should not need
+   to move the mouse once before they work. A touch laptop reports coarse and
+   is marked by its first mouse move instead. */
+if (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) root.dataset.mouse = '';
+
 const note = (e) => {
   if (e.pointerType === 'mouse') {
     if (!('mouse' in root.dataset)) root.dataset.mouse = '';

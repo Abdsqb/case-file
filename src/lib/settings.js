@@ -361,7 +361,7 @@ export function applyThemePreference(theme = readTheme()) {
   /* The phone's status bar, and the ground index.html paints before any of
      this has loaded. */
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', ground || '#08090A')
+  if (meta) meta.setAttribute('content', ground || '#050506')
   try {
     const s = store()
     if (s) {

@@ -353,5 +353,15 @@
 /* Boxes, rings and underlines keep their solid lines. */
 .cd :is(.cd-step__box, .cal-box, .cd-slider__none, .pl-insert, .cd-link) { border-image: none !important; }
 
-/* A mouse over a knot: it can be opened. */
-.cd.is-field.is-over-knot { cursor: pointer; }
+/* A mouse over a knot: it can be opened. It lifts, its name and figures lift
+   with it, and everything else on the field steps well back. */
+.cd.is-hovering { cursor: pointer; }
+.cd-tag.is-track { transition: opacity 0.25s ease, transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.cd-tag.is-track.is-hot { transform: translateY(-4px); }
+.cd-tag.is-track.is-hot .cd-l:not(.cd-late) { color: var(--ink); }
+.cd.is-hovering .cd-tag.is-track:not(.is-hot),
+.cd.is-hovering .cd-fieldmarks,
+.cd.is-hovering .cd-side { opacity: 0.4; }
+.cd-fieldmarks, .cd-side { transition: opacity 0.25s ease; }
+/* The fade-in must not hold opacity at 1 once it has run, or nothing above can dim them. */
+.cd .cd-tag.is-track, .cd .cd-side, .cd .cd-fieldmarks { animation-fill-mode: backwards; }

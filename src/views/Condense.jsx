@@ -109,6 +109,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const [views, setViews] = useState(null);         // the pull-down ruler of screens: { x, top, y0, pick, menu }
   useAltViews({ views, setViews, list: VIEWS, onGo });
   const [lensItems, setLensItems] = useState([]);
+  const [hotId, setHotId] = useState(null);         // the knot under the mouse
   const [text, setText] = useState('');
   const [toast, setToast] = useState(null);
   const [landed, setLanded] = useState(null);
@@ -336,9 +337,9 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     const id = k ? k.id : null;
     if (id === cloud.hoverId) return;
     cloud.hoverId = id;
-    rootRef.current?.classList.toggle('is-over-knot', id != null);
+    setHotId(id);
   };
-  const unhover = () => { if (engine.current) engine.current.hoverId = null; rootRef.current?.classList.remove('is-over-knot'); };
+  const unhover = () => { if (engine.current) engine.current.hoverId = null; setHotId(null); };
 
   const onPointerMove = (ev) => {
     const g = G.current;
@@ -515,7 +516,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   return (
     <div
       ref={rootRef}
-      className={`cd is-${mode}${cloud?.portrait ? ' is-portrait' : ''}${arriving ? ' is-arriving' : ''}`}
+      className={`cd is-${mode}${cloud?.portrait ? ' is-portrait' : ''}${arriving ? ' is-arriving' : ''}${hotId != null && mode === 'field' ? ' is-hovering' : ''}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={(e) => endGesture(e)}
@@ -578,10 +579,10 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
         <button
           type="button"
           key={t.e.id}
-          className={`cd-ui cd-tag is-track${t.right ? '' : ' is-left'}${mode === 'look' ? ' is-faded' : ''}`}
+          className={`cd-ui cd-tag is-track${t.right ? '' : ' is-left'}${mode === 'look' ? ' is-faded' : ''}${t.e.id === hotId ? ' is-hot' : ''}`}
           style={t.right ? { left: t.ax, top: t.top } : { right: size.w - t.ax, top: t.top }}
           onClick={() => openEntry(t.e)}
-          onPointerEnter={(ev) => { if (ev.pointerType === 'mouse' && engine.current) engine.current.hoverId = t.e.id; }}
+          onPointerEnter={(ev) => { if (ev.pointerType === 'mouse' && engine.current && mode === 'field') { engine.current.hoverId = t.e.id; setHotId(t.e.id); } }}
           onPointerLeave={unhover}
         >
           <div className="cd-l cd-bright">{pad2(t.num)} &nbsp;{short(t.e.title.toUpperCase(), 26)}</div>

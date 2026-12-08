@@ -36,6 +36,7 @@ const FREE_CAP = 6000;
 const PEND_CAP = 2400;     // a sentence's worth of points on its way into the cloud
 const PEND_MS = 7000;      // after this, points still waiting for their entry let go
 const BANDS = 6;
+const HOVER_DIM = 0.6;     // how far everything else steps back while a knot is hovered
 
 export function rng(seed) {
   let a = seed >>> 0;
@@ -483,7 +484,7 @@ export class Cloud {
       g.vx[i] = g.vx[i] * g.d[i] + (tx - g.x[i]) * g.k[i]; g.vy[i] = g.vy[i] * g.d[i] + (ty - g.y[i]) * g.k[i];
       g.x[i] += g.vx[i]; g.y[i] += g.vy[i];
       let a = g.a[i] * this.cloudDim;
-      if (hv) a = hot ? Math.min(1, a + (Math.min(1, a * 1.6 + 0.12) - a) * hv) : a * (1 - 0.14 * hv);
+      if (hv) a = hot ? Math.min(1, a + (Math.min(1, a * 1.6 + 0.12) - a) * hv) : a * (1 - HOVER_DIM * hv);
       if (L.on > 0.01) { const d = Math.hypot(g.x[i] - L.x, g.y[i] - L.y); if (d < L.r) a = a + (g.a[i] - a) * L.on; }
       // While an entry is open the field thins to a faint ground; its own knot goes entirely.
       if (opening) a *= g.ent[i] === openEi ? 1 - e : fadeCloud;
@@ -565,7 +566,7 @@ export class Cloud {
     } else this.arriveT = 1;
     ruledRect(ctx, x0, y0, x1, y1);
     // Time rings and the now cross, in the field only.
-    const ringA = (1 - e) * (this.rings ? 1 : 0);
+    const ringA = (1 - e) * (this.rings ? 1 : 0) * (1 - HOVER_DIM * this.hover);
     if (ringA > 0.02) {
       ctx.setLineDash([1, 6]);
       ctx.strokeStyle = `rgba(236,236,232,${0.16 * ringA})`;
@@ -594,7 +595,10 @@ export class Cloud {
         if (lastOf.has(c)) pairs.push([lastOf.get(c), id]);
         lastOf.set(c, id);
       }
-      ctx.strokeStyle = `rgba(236,236,232,${0.32 * fieldA})`;
+      // While a knot is hovered, everything but it steps well back.
+      const hk = this.hover > 0.005 ? this.model?.entries[this.hoverEi]?.id : null;
+      const back = 1 - HOVER_DIM * (hk != null ? this.hover : 0);
+      ctx.strokeStyle = `rgba(236,236,232,${0.32 * fieldA * back})`;
       ctx.beginPath();
       for (const [pa, pb] of pairs) {
         const [ax, ay] = this.nodeOf(pa), [bx, by] = this.nodeOf(pb);
@@ -605,8 +609,8 @@ export class Cloud {
       }
       ctx.stroke();
       // Brackets and leaders.
-      ctx.strokeStyle = `rgba(236,236,232,${0.92 * fieldA})`;
       for (const id of tr) {
+        ctx.strokeStyle = `rgba(236,236,232,${(id === hk ? 1 : 0.92 * back) * fieldA})`;
         const [x, y] = this.nodeOf(id); const s = this.trackSize(id);
         bracket(ctx, x - s / 2, y - s / 2, s, s, 7);
         const right = this.leaderRight(id);
@@ -616,15 +620,14 @@ export class Cloud {
         ctx.lineTo(sx + (right ? lx : -lx), ly); ctx.stroke();
       }
       // The hovered knot, if it has no bracket of its own, gets a faint one.
-      const hid = this.hover > 0.02 ? this.model?.entries[this.hoverEi]?.id : null;
-      if (hid != null && !tr.includes(hid)) {
-        const [x, y] = this.nodeOf(hid); const s = this.trackSize(hid);
-        ctx.strokeStyle = `rgba(236,236,232,${0.55 * this.hover * fieldA})`;
+      if (hk != null && this.hover > 0.02 && !tr.includes(hk)) {
+        const [x, y] = this.nodeOf(hk); const s = this.trackSize(hk);
+        ctx.strokeStyle = `rgba(236,236,232,${0.7 * this.hover * fieldA})`;
         bracket(ctx, x - s / 2, y - s / 2, s, s, 6);
       }
       // A late entry carries one red dot.
       ctx.fillStyle = LATE;
-      for (const id of this.lateIds) { const [x, y] = this.nodeOf(id); const s = this.trackSize(id); ctx.globalAlpha = fieldA; ctx.beginPath(); ctx.arc(x - s / 2 - 6, y + s / 2 + 2, 2.4, 0, 6.283); ctx.fill(); }
+      for (const id of this.lateIds) { const [x, y] = this.nodeOf(id); const s = this.trackSize(id); ctx.globalAlpha = fieldA * (id === hk ? 1 : back); ctx.beginPath(); ctx.arc(x - s / 2 - 6, y + s / 2 + 2, 2.4, 0, 6.283); ctx.fill(); }
       ctx.globalAlpha = 1;
       // The lens.
       if (L.on > 0.02) {

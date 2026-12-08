@@ -24,19 +24,29 @@ import { ICONS, NAV } from './ui/nav.js';
    their own, fetched in the background as soon as the first screen is up (see
    the preload in App), so the first paint parses one screen rather than six
    and a later visit still finds its code already here. */
-const loadCaseFiles = () => import('./views/CaseFiles');
-const loadReporting = () => import('./views/Reporting');
-const loadCalendar = () => import('./views/Calendar');
-const loadSettings = () => import('./views/Settings');
-const loadPlan = () => import('./views/Plan');
-const loadStudyPlan = () => import('./views/StudyPlan');
-const CaseFiles = lazy(loadCaseFiles);
-const Reporting = lazy(loadReporting);
-const Calendar = lazy(loadCalendar);
-const Settings = lazy(loadSettings);
-const Plan = lazy(loadPlan);
-const StudyPlan = lazy(loadStudyPlan);
-const PRELOAD = [loadCaseFiles, loadReporting, loadCalendar, loadStudyPlan, loadPlan, loadSettings];
+/* A screen whose code is already here is drawn at once. React.lazy alone
+   suspends on its first render even then, and React holds a fallback up for
+   ~300ms: a black gap where the points should be morphing from the screen
+   before (their snapshot also goes stale). Which of the two a mount uses is
+   fixed for that mount, so a load finishing under it never remounts it. */
+function chunk(load) {
+  let mod = null;
+  const get = () => load().then((m) => { mod = m; return m; });
+  const Lazy = lazy(get);
+  function Screen(props) {
+    const [Now] = useState(() => (mod ? mod.default : null));
+    return Now ? <Now {...props} /> : <Lazy {...props} />;
+  }
+  Screen.preload = get;
+  return Screen;
+}
+const CaseFiles = chunk(() => import('./views/CaseFiles'));
+const Reporting = chunk(() => import('./views/Reporting'));
+const Calendar = chunk(() => import('./views/Calendar'));
+const Settings = chunk(() => import('./views/Settings'));
+const Plan = chunk(() => import('./views/Plan'));
+const StudyPlan = chunk(() => import('./views/StudyPlan'));
+const PRELOAD = [CaseFiles, Reporting, Calendar, StudyPlan, Plan, Settings].map((s) => s.preload);
 
 const CLOCK_MS = 30000;         // drives overdue arithmetic only; nothing renders seconds
 
@@ -198,7 +208,8 @@ export default function App() {
   // Once the browser is idle after the first screen, fetch the rest.
   useEffect(() => {
     const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1200));
-    idle(() => { for (const load of PRELOAD) load().catch(() => {}); });
+    // With a timeout: the cloud draws every frame, and idle may be slow to come.
+    idle(() => { for (const load of PRELOAD) load().catch(() => {}); }, { timeout: 2500 });
   }, []);
 
   // Keep a valid selection without fighting the user: only auto-pick when the
@@ -252,8 +263,8 @@ export default function App() {
     // The degree: terms, courses, requirements and GPA (views/StudyPlan.jsx).
     body = <StudyPlan now={now} />;
   } else if (view === 'plan') {
-    // Boards of steps, left to right on a canvas (views/Plan.jsx).
-    body = <Plan />;
+    // Full screen (below): it has its own data, so it needs no cases first.
+    body = null;
   } else if (view === 'reporting') {
     // Full screen once the cases are in (below).
     body = null;
@@ -271,6 +282,13 @@ export default function App() {
   }
   /* The other screens of points are drawn the same way: full screen, a ruled
      frame in the middle, and the points morph from one to the next. */
+  if (view === 'plan') {
+    return (
+      <Suspense fallback={<div className="cd" />}>
+        <Plan onGo={go} />
+      </Suspense>
+    );
+  }
   if (loaded && (view === 'calendar' || view === 'reporting')) {
     return (
       <Suspense fallback={<div className="cd" />}>

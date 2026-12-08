@@ -57,3 +57,79 @@ a.fs-wire__row:hover .fs-wire__t { color: var(--ink); }
 .rep-col:hover .rep-col__label, .rep-col.is-on .rep-col__label { color: var(--ink) !important; }
 .rep-col.is-late .rep-col__n { color: var(--late); }
 .rep-col.is-on .rep-col__label::after { content: ''; display: block; width: 16px; height: 1px; margin: 6px auto 0; background: var(--ink); }
+
+/* ---------------------------------- plan ---------------------------------- */
+
+/* The board: the frame is a window onto it. The arrows, the cards' corners
+   and the dust are points on the canvas under it (lib/condense/lattice.js). */
+.pl-port { overflow: hidden; touch-action: none; cursor: grab; }
+.pl-port.is-panning { cursor: grabbing; }
+.pl-port.is-panning, .pl-port.is-panning * { -webkit-user-select: none; user-select: none; }
+.pl-stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.pl-port.is-moving .pl-stage { will-change: transform; }
+.pl-port.is-moving .pl-grid { pointer-events: none; }
+.pl-grid { position: relative; display: grid; align-items: start; }
+.fs-frame__head.pl-head {
+  left: 0; right: 0; top: 0; padding: 14px 14px 26px; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(5, 5, 6, 0.94) 50%, rgba(5, 5, 6, 0));
+}
+
+/* A card: words over a dark pane, its corners in points. */
+.cd .pl-card { position: relative; display: grid; gap: 8px; padding: 12px 14px 13px; cursor: text; }
+.pl-card__n { color: var(--ink-3) !important; transition: color 0.15s ease; }
+.pl-card:not(.is-branch) .pl-card__n { color: var(--ink-2) !important; }
+.pl-card.is-on .pl-card__n { color: var(--ink) !important; }
+.cd .pl-card__text {
+  display: block; width: 100%; min-height: 19px; margin: 0; padding: 0; border: 0; background: transparent;
+  font-family: inherit; font-size: 13px; line-height: 19px; font-weight: 400; color: var(--ink);
+  resize: none; overflow: hidden; outline: none;
+}
+.cd .pl-card__text:focus, .cd .pl-card__text:focus-visible { outline: none !important; }
+.pl-card__text::placeholder { color: var(--ink-3); }
+.pl-card__acts { display: grid; gap: 0; padding-top: 6px; border-top: 1px solid var(--ink-4); animation: cd-in 0.25s ease both; }
+.cd .pl-card__acts button { color: var(--ink-3); padding: 5px 0; transition: color 0.12s ease; }
+.cd .pl-card__acts button:hover { color: var(--ink); }
+.cd .pl-card__acts button:disabled { opacity: 0.3; cursor: default; }
+.cd .pl-card__acts .cd-late { color: var(--late); }
+.cd .pl-card__acts .cd-bright { color: var(--ink); }
+.pl-card__row { display: flex; align-items: center; gap: 12px; }
+.pl-card__gap { flex: 1; }
+.cd .pl-danger:hover { color: var(--late) !important; }
+
+/* The end of a chain, and the gaps between cards. */
+.cd .pl-add { width: 100%; height: 40px; text-align: center; color: var(--ink-3); transition: color 0.12s ease; }
+.cd .pl-add:hover { color: var(--ink); }
+.cd .pl-add.is-empty { height: 96px; }
+.cd .pl-insert {
+  position: absolute; width: 20px; height: 20px; margin: -10px 0 0 -10px; text-align: center;
+  border: 1px solid var(--ink-3); border-radius: 50%; background: #050506; color: var(--ink-2);
+  font-size: 13px; line-height: 18px; opacity: 0; transition: opacity 0.15s ease, color 0.12s ease;
+}
+.pl-grid:hover .pl-insert { opacity: 0.7; }
+.cd .pl-insert:hover { opacity: 1; color: var(--ink); border-color: var(--ink); }
+
+/* The boards. */
+.pl-title { overflow-wrap: anywhere; }
+.cd .pl-form { position: static; margin-top: 18px; animation: cd-in 0.3s ease both; }
+.pl-confirm { display: grid; gap: 6px; margin-top: 16px; }
+.pl-board { position: relative; }
+.pl-board__move { position: absolute; right: 26px; top: 50%; transform: translateY(-50%); display: flex; }
+.cd .pl-board__move button { padding: 5px 5px; }
+.cd .pl-quiet { color: var(--ink-3); transition: color 0.12s ease; }
+.cd .pl-quiet:hover { color: var(--ink); }
+.cd .pl-quiet:disabled { opacity: 0.3; cursor: default; }
+.cd-k.pl-actions { justify-content: flex-start; gap: 20px; margin-top: 16px; border-bottom: 0; }
+.cd .pl-empty__go { position: absolute; left: 50%; transform: translateX(-50%); }
+
+/* The outline and the zoom. */
+.pl-outline { margin-top: 8px; }
+.cd .pl-out { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; align-items: baseline; width: 100%; padding-top: 6px; padding-bottom: 6px; text-align: left; }
+.pl-out__n { color: var(--ink-3) !important; }
+.pl-out__t { font-size: 12px; line-height: 16px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color 0.12s ease; }
+.pl-out__t.is-blank { color: var(--ink-3); }
+.pl-out:hover .pl-out__t, .pl-out.is-on .pl-out__t { color: var(--ink); }
+.pl-out.is-on .pl-out__n { color: var(--ink) !important; }
+.pl-zoom { display: flex; gap: 20px; margin-top: 6px; }
+.cd .pl-zoom button { color: var(--ink-2); padding: 6px 0; }
+.cd .pl-zoom button:hover { color: var(--ink); }
+.pl-hint { margin: 10px 0 0; white-space: normal !important; }

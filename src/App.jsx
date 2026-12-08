@@ -255,8 +255,8 @@ export default function App() {
     // Boards of steps, left to right on a canvas (views/Plan.jsx).
     body = <Plan />;
   } else if (view === 'reporting') {
-    // onRefresh lets Reporting refetch after it reorders a case.
-    body = <Reporting projects={projects} now={now} onSelectCase={openCase} onRefresh={refresh} />;
+    // Full screen once the cases are in (below).
+    body = null;
   } else {
     body = <Settings projects={projects} now={now} />;
   }
@@ -269,11 +269,14 @@ export default function App() {
       <Condense projects={projects} now={now} onMutate={refresh} onGo={go} onOpenCase={openCase} />
     );
   }
-  /* The calendar is drawn the same way: full screen, the days in a ruled frame. */
-  if (view === 'calendar' && loaded) {
+  /* The other screens of points are drawn the same way: full screen, a ruled
+     frame in the middle, and the points morph from one to the next. */
+  if (loaded && (view === 'calendar' || view === 'reporting')) {
     return (
       <Suspense fallback={<div className="cd" />}>
-        <Calendar projects={projects} now={now} onMutate={refresh} onGo={go} onOpenCase={openCase} />
+        {view === 'calendar'
+          ? <Calendar projects={projects} now={now} onMutate={refresh} onGo={go} onOpenCase={openCase} />
+          : <Reporting projects={projects} now={now} onRefresh={refresh} onGo={go} onOpenCase={openCase} />}
       </Suspense>
     );
   }

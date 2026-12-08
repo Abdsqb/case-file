@@ -73,7 +73,7 @@ export class Lattice {
    *   frame  { x0, y0, x1, y1 }
    *   lines  [{ x0, y0, x1, y1, a, gap }]   a = how strong, gap = px between points
    *   nodes  [[x, y]]                        where lines cross
-   *   patches [{ x0, y0, x1, y1, a }]        filled with a pale scatter
+   *   patches [{ x0, y0, x1, y1, a, per?, cap? }]  filled with a scatter, one point per `per` px²
    *   glow   { x0, y0, x1, y1 } | null       a faint haze (today)
    */
   setLayout({ frame, lines = [], nodes = [], patches = [], glow = null }) {
@@ -87,7 +87,8 @@ export class Lattice {
     const grain = Math.round(900 * area);
     let total = grain + nodes.length * 14 + (glow ? 160 : 0);
     for (const l of lines) total += Math.ceil(Math.hypot(l.x1 - l.x0, l.y1 - l.y0) / (l.gap || 2.1)) + 1;
-    for (const q of patches) total += Math.min(700, Math.ceil(((q.x1 - q.x0) * (q.y1 - q.y0)) / 55));
+    const count = (q) => Math.min(q.cap || 700, Math.ceil(((q.x1 - q.x0) * (q.y1 - q.y0)) / (q.per || 55)));
+    for (const q of patches) total += count(q);
     const g = group(total, ['kind']);
     let i = 0;
     const put = (x, y, a, sz, k, kind) => {
@@ -110,7 +111,7 @@ export class Lattice {
     }
     for (const [x, y] of nodes) for (let j = 0; j < 14; j++) put(x + gauss(r) * 1.5, y + gauss(r) * 1.5, 0.45 + r() * 0.45, 0.8 + r() * 0.9, 0.03 + r() * 0.03, 2);
     for (const q of patches) {
-      const n = Math.min(700, Math.ceil(((q.x1 - q.x0) * (q.y1 - q.y0)) / 55));
+      const n = count(q);
       for (let j = 0; j < n; j++) put(lerp(q.x0, q.x1, r()), lerp(q.y0, q.y1, r()), (q.a || 0.25) * (0.35 + 0.65 * r()), 0.7 + r() * 0.8, 0.02 + r() * 0.03, 3);
     }
     if (glow) {

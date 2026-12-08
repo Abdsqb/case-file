@@ -1,0 +1,59 @@
+/* Full-screen views (ui/Field.jsx): the cloud's ground and type (condense.css)
+   around a ruled frame. What every one of them shares is here; a view's own
+   pieces follow, under its name. */
+
+.fs-frame { position: absolute; }
+.fs-frame__head { position: absolute; left: 14px; right: 14px; top: 14px; display: flex; justify-content: space-between; gap: 12px; }
+
+/* A side column: a head, a big line, a sub line, then whatever scrolls. */
+.cd .fs-col { display: flex; flex-direction: column; overflow: hidden; }
+.fs-col .cd-brief__hi { margin-top: 18px; }
+.fs-sub { margin: 8px 0 0; white-space: normal !important; }
+.fs-scroll { flex: 1 1 auto; min-height: 0; margin-top: 18px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none; }
+.fs-scroll::-webkit-scrollbar { display: none; }
+.fs-none { margin: 10px 0 0; font-size: 12px; line-height: 18px; color: var(--ink-3); }
+.fs-subhead { margin-top: 22px; }
+
+/* A row: a dot, the words, and when. */
+.cd .fs-row {
+  display: grid; grid-template-columns: 5px minmax(0, 1fr) auto; gap: 12px; align-items: start;
+  width: 100%; padding: 10px 0 !important; border-bottom: 1px solid var(--ink-4) !important; text-align: left;
+}
+.fs-row .cal-dot { margin-top: 6px; }
+.fs-row__t { display: grid; gap: 4px; min-width: 0; }
+.fs-row__title { font-size: 12.5px; line-height: 17px; font-weight: 400; color: var(--ink); overflow-wrap: anywhere; }
+.fs-row:hover .fs-row__title { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--ink-3); }
+.fs-row__meta { color: var(--ink-3) !important; white-space: normal !important; }
+.fs-row__when { padding-top: 3px; }
+
+/* A pick list: one of these is on. */
+.fs-list { display: grid; }
+.cd .fs-pick { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; gap: 10px; width: 100%; min-height: 28px; text-align: left; }
+.fs-pick__name { overflow: hidden; text-overflow: ellipsis; color: var(--ink-2) !important; transition: color 0.12s ease; }
+.fs-pick:hover .fs-pick__name, .fs-pick.is-on .fs-pick__name { color: var(--ink) !important; }
+.fs-pick.is-on .fs-pick__name { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--ink-2); }
+.fs-meter { margin-top: 18px; }
+
+/* The wire. */
+.fs-wire { margin-top: 4px; }
+.fs-wire__row { display: grid; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--ink-4); color: inherit; text-decoration: none; }
+.fs-wire__t { font-size: 12px; line-height: 17px; color: var(--ink-2); transition: color 0.12s ease; }
+a.fs-wire__row:hover .fs-wire__t { color: var(--ink); }
+.fs-portrait-right { margin-top: 26px; }
+
+.cd.is-views .fs-col, .cd.is-views .fs-frame { opacity: 0; pointer-events: none; transition: opacity 0.18s ease; }
+.cd.is-arriving .fs-frame, .cd.is-arriving .fs-col { animation: cd-in 0.6s ease 0.55s both; }
+
+/* -------------------------------- reporting -------------------------------- */
+
+.cd .rep-col { position: absolute; padding: 0 !important; background: none; }
+.rep-col__n {
+  position: absolute; left: 0; right: 0; text-align: center;
+  font-size: 18px; line-height: 20px; font-weight: 300; color: var(--ink-2); font-variant-numeric: tabular-nums;
+  transition: color 0.15s ease, bottom 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.rep-col__label { position: absolute; left: 0; right: 0; text-align: center; color: var(--ink-3) !important; transition: color 0.15s ease; }
+.rep-col:hover .rep-col__n, .rep-col.is-on .rep-col__n { color: var(--ink); }
+.rep-col:hover .rep-col__label, .rep-col.is-on .rep-col__label { color: var(--ink) !important; }
+.rep-col.is-late .rep-col__n { color: var(--late); }
+.rep-col.is-on .rep-col__label::after { content: ''; display: block; width: 16px; height: 1px; margin: 6px auto 0; background: var(--ink); }

@@ -163,9 +163,9 @@ export class Cloud {
     const scale = this.R / 400;
     const area = (this.w * this.h) / (1280 * 800);
 
-    const want = model.entries.reduce((s, e) => s + e.size * 3.4, 0);
+    const want = model.entries.reduce((s, e) => s + e.size * 4.2, 0);
     const knotScale = want > 6400 ? 6400 / want : 1;
-    const haze = 9500;
+    const haze = 3000;          // sparse: the points are at the entries, not between them
     const grain = Math.round(900 * area);
     const total = grain + haze + 420 + Math.ceil(want * knotScale) + model.entries.length * 26 + 8;
     const g = group(total, ['kind', 'ent']);
@@ -187,10 +187,10 @@ export class Cloud {
     // little more toward the middle. Nothing radiates, so no spokes or web.
     const half = this.R / 0.94;
     const waves = Array.from({ length: 5 }, () => { const t = r() * 6.283, f = (1.4 + r() * 2.6) / half; return [Math.cos(t) * f, Math.sin(t) * f, r() * 6.283, 0.5 + r() * 0.5]; });
-    const glows = model.entries.map((e) => { const [x, y] = this.polar(e.angle, e.rn); return [x, y, (34 + Math.sqrt(e.size) * 4) * scale * 1.6, e.due == null ? 0.35 : 0.8]; });
+    const glows = model.entries.map((e) => { const [x, y] = this.polar(e.angle, e.rn); return [x, y, (34 + Math.sqrt(e.size) * 4) * scale * 0.95, e.due == null ? 0.45 : 1]; });
     const density = (x, y) => {
       let n = 0; for (const [fx, fy, ph, w] of waves) n += Math.sin(x * fx + y * fy + ph) * w;
-      let d = 0.18 + Math.max(0, n) * 0.22;
+      let d = 0.025 + Math.max(0, n) * 0.04;
       for (const [gx, gy, sg, w] of glows) { const q = ((x - gx) ** 2 + (y - gy) ** 2) / (2 * sg * sg); if (q < 9) d += Math.exp(-q) * w; }
       const rc = Math.hypot(x - this.cx, y - this.cy) / this.R;
       return d * (1.15 - 0.45 * Math.min(1, rc));
@@ -214,7 +214,7 @@ export class Cloud {
       this.entIndex.set(e.id, ei);
       if (e.dayDiff != null && e.dayDiff < 0) this.lateIds.push(e.id);
       const kr = rng(hash(e.id));
-      const n = Math.max(24, Math.round(e.size * 3.4 * knotScale));
+      const n = Math.max(24, Math.round(e.size * 4.2 * knotScale));
       const sg = (6 + Math.sqrt(e.size) * 0.95) * scale;
       this.knotR.set(e.id, sg);
       starts.set(e.id, [i, n]);

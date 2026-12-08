@@ -333,3 +333,8 @@
 .cd .cd-brief__row { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; gap: 10px; width: 100%; min-height: 30px; }
 .cd-brief__what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ink-2); transition: color 0.15s ease; }
 .cd-brief__row:hover .cd-brief__what { color: var(--ink); }
+
+/* Arriving from another screen of points (the calendar): the words wait for
+   the points to land. */
+.cd.is-arriving .cd-tag, .cd.is-arriving .cd-side, .cd.is-arriving .cd-fieldmarks,
+.cd.is-arriving .cd-write, .cd.is-arriving .cd-count { animation: cd-in 0.6s ease 0.6s both; }

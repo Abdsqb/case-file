@@ -25,6 +25,7 @@ import '@fontsource-variable/manrope';
 import '../condense.css';
 import { createSubtask, createTask, deleteTask, updateTask } from '../lib/api.js';
 import { Cloud } from '../lib/condense/engine.js';
+import { give } from '../lib/condense/handoff.js';
 import { buildModel, dayLabel, dueText, laterSlots, noonOf, readLine, rnFor, startOfDay, DAY } from '../lib/condense/model.js';
 import * as clerk from '../lib/clerk.js';
 import { dailySeries, dayDiff, flattenEntries, globalStats } from '../lib/metrics.js';
@@ -72,6 +73,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const model = useMemo(() => buildModel(projects, now, overrides), [projects, now, overrides]);
   const [plotted, setPlotted] = useState(0);        // bumps once the engine has the model
 
+  const [arriving, setArriving] = useState(false);
   const [mode, setMode] = useState('field');        // field | look | drag | views | detail
   const [openId, setOpenId] = useState(null);
   const open = model.entries.find((e) => e.id === openId) || null;
@@ -97,11 +99,14 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   useLayoutEffect(() => {
     const cloud = new Cloud(canvasRef.current);
     engine.current = cloud;
+    // Arriving from another screen of points: the words wait for them to land.
+    if (cloud.snap) { setArriving(true); setTimeout(() => setArriving(false), 1300); }
     const fit = () => { const w = window.innerWidth, h = window.innerHeight; cloud.resize(w, h); setSize({ w, h }); setPlotted((n) => n + 1); };
     fit();
     cloud.start();
     window.addEventListener('resize', fit);
-    return () => { window.removeEventListener('resize', fit); cloud.stop(); };
+    // Leaving: the points stay behind for the next screen to start from.
+    return () => { window.removeEventListener('resize', fit); give(cloud.snapshot()); cloud.stop(); };
   }, []);
 
   useEffect(() => {
@@ -463,7 +468,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   return (
     <div
       ref={rootRef}
-      className={`cd is-${mode}${cloud?.portrait ? ' is-portrait' : ''}`}
+      className={`cd is-${mode}${cloud?.portrait ? ' is-portrait' : ''}${arriving ? ' is-arriving' : ''}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={(e) => endGesture(e)}

@@ -19,9 +19,14 @@
  * it arrives without overshooting (critically damped, near enough).
  *
  * Drawing is one path per opacity band, not a fill per point.
+ *
+ * Arriving from another screen of points (the calendar), the cloud starts
+ * where that screen's points were and its frame from that screen's frame, and
+ * springs into place (lib/condense/handoff.js).
  */
 
 import { hash } from './model.js';
+import { collect, take } from './handoff.js';
 
 const INK = 'rgb(236,236,232)';
 const BG = '#050506';
@@ -30,25 +35,27 @@ const DETAIL_CAP = 3800;
 const FREE_CAP = 6000;
 const BANDS = 6;
 
-function rng(seed) {
+export function rng(seed) {
   let a = seed >>> 0;
   return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
-function gauss(r) { let u = 0, v = 0; while (!u) u = r(); while (!v) v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+export function gauss(r) { let u = 0, v = 0; while (!u) u = r(); while (!v) v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 /* Fast at first, then a long slow settle: how the camera moves. */
-const easeOut = (t) => 1 - Math.pow(1 - t, 4);
+export const easeOut = (t) => 1 - Math.pow(1 - t, 4);
+/* How long a frame takes to change shape when arriving from another screen. */
+export const ARRIVE_MS = 1100;
 const ZOOM_MS = 900;
 const lerp = (a, b, t) => a + (b - a) * t;
 
-function group(cap, extra = []) {
+export function group(cap, extra = []) {
   const g = { n: 0, cap };
   for (const k of ['x', 'y', 'vx', 'vy', 'hx', 'hy', 'a', 'k', 'd', 'ph', 'sz', 'm', ...extra]) g[k] = new Float32Array(cap);
   g.band = new Uint8Array(cap);
   return g;
 }
 /* Damping that stops a spring of stiffness k without a bounce. */
-const dampFor = (k) => Math.max(0.3, 1 - 1.95 * Math.sqrt(k));
+export const dampFor = (k) => Math.max(0.3, 1 - 1.95 * Math.sqrt(k));
 
 export class Cloud {
   constructor(canvas) {
@@ -82,10 +89,18 @@ export class Cloud {
     this.raf = 0;
     this.t0 = performance.now();
     this.loop = this.loop.bind(this);
+    this.snap = take();         // points left by the screen before, if any
+    this.arriveFrom = null;
   }
 
   start() { if (!this.raf) this.raf = requestAnimationFrame(this.loop); }
   stop() { cancelAnimationFrame(this.raf); this.raf = 0; }
+
+  /** Every visible point, and the frame, for the next screen to start from. */
+  snapshot() {
+    const fr = this.frameNow(), h = fr.side / 2;
+    return collect([this.cloud, this.detail, this.free], { x0: fr.cx - h, y0: fr.cy - h, x1: fr.cx + h, y1: fr.cy + h });
+  }
 
   /* --------------------------------- layout -------------------------------- */
 
@@ -136,6 +151,10 @@ export class Cloud {
     const oldStart = this.entStart || new Map();
     this.model = model;
     const r = rng(11);
+    // Arriving from another screen of points: start every point at one of its.
+    const snap = first ? this.snap : null;
+    this.snap = null;
+    if (snap) { this.arriveFrom = snap.frame; this.arriveAt = performance.now(); }
     const cases = model.cases;
     const scale = this.R / 400;
     const area = (this.w * this.h) / (1280 * 800);
@@ -150,8 +169,11 @@ export class Cloud {
     const put = (x, y, a, sz, k, kind, ent) => {
       g.hx[i] = x; g.hy[i] = y; g.a[i] = a; g.sz[i] = sz; g.k[i] = k; g.d[i] = dampFor(k); g.kind[i] = kind; g.ent[i] = ent; g.ph[i] = r() * 6.283;
       // The first time, everything gathers out of a soft puff at the middle.
-      const gather = first && kind !== 0;   // the background grain is simply there
-      g.x[i] = gather ? this.cx + (x - this.cx) * 0.12 + gauss(r) * 18 : x; g.y[i] = gather ? this.cy + (y - this.cy) * 0.12 + gauss(r) * 18 : y;
+      if (snap) { const j = (r() * snap.n) | 0; g.x[i] = snap.x[j]; g.y[i] = snap.y[j]; }
+      else {
+        const gather = first && kind !== 0;   // the background grain is simply there
+        g.x[i] = gather ? this.cx + (x - this.cx) * 0.12 + gauss(r) * 18 : x; g.y[i] = gather ? this.cy + (y - this.cy) * 0.12 + gauss(r) * 18 : y;
+      }
       i++;
     };
     for (let j = 0; j < grain; j++) put(r() * this.w, r() * this.h, 0.04 + r() * 0.09, 0.8 + r() * 0.6, 0.02, 0, -1);
@@ -441,31 +463,18 @@ export class Cloud {
     this.drawMarks(ctx, e);
   }
 
-  /* The square border: hairline, rulers on all four sides, crosshairs. */
+  /* The square border: hairline, rulers on all four sides, crosshairs. Arriving
+     from another screen it grows out of that screen's frame. */
   drawFrame(ctx, fr, e) {
-    const h = fr.side / 2, x0 = fr.cx - h, x1 = fr.cx + h, y0 = fr.cy - h, y1 = fr.cy + h;
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(236,236,232,0.09)';
-    ctx.beginPath(); ctx.rect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(fr.side), Math.round(fr.side)); ctx.stroke();
-    ctx.strokeStyle = 'rgba(236,236,232,0.3)';
-    ctx.beginPath();
-    const n = Math.max(8, Math.round(fr.side / 12));
-    for (let i = 0; i <= n; i++) {
-      const t = i / n, major = i % 4 === 0, len = major ? 8 : 4;
-      const x = Math.round(x0 + t * fr.side) + 0.5, y = Math.round(y0 + t * fr.side) + 0.5;
-      ctx.moveTo(x, y0); ctx.lineTo(x, y0 - len);
-      ctx.moveTo(x, y1); ctx.lineTo(x, y1 + len);
-      ctx.moveTo(x0, y); ctx.lineTo(x0 - len, y);
-      ctx.moveTo(x1, y); ctx.lineTo(x1 + len, y);
-    }
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(236,236,232,0.6)';
-    ctx.beginPath();
-    for (const [cx, cy] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) {
-      const X = Math.round(cx) + 0.5, Y = Math.round(cy) + 0.5;
-      ctx.moveTo(X - 14, Y); ctx.lineTo(X + 14, Y); ctx.moveTo(X, Y - 14); ctx.lineTo(X, Y + 14);
-    }
-    ctx.stroke();
+    const h = fr.side / 2;
+    let x0 = fr.cx - h, x1 = fr.cx + h, y0 = fr.cy - h, y1 = fr.cy + h;
+    if (this.arriveFrom) {
+      const t = easeOut(Math.min(1, (performance.now() - this.arriveAt) / ARRIVE_MS)), A = this.arriveFrom;
+      x0 = lerp(A.x0, x0, t); x1 = lerp(A.x1, x1, t); y0 = lerp(A.y0, y0, t); y1 = lerp(A.y1, y1, t);
+      this.arriveT = t;
+      if (t >= 1) this.arriveFrom = null;
+    } else this.arriveT = 1;
+    ruledRect(ctx, x0, y0, x1, y1);
     // Time rings and the now cross, in the field only.
     const ringA = (1 - e) * (this.rings ? 1 : 0);
     if (ringA > 0.02) {
@@ -482,7 +491,8 @@ export class Cloud {
 
   /* Trackers, links, the lens, the ghost of a new entry, the opened entry's steps. */
   drawMarks(ctx, e) {
-    const fieldA = 1 - e;
+    // Arriving from another screen, the marks wait for their points to land.
+    const fieldA = (1 - e) * Math.max(0, Math.min(1, ((this.arriveT ?? 1) - 0.55) / 0.45));
     const L = this.lens;
     ctx.lineWidth = 1;
     if (fieldA > 0.02) {
@@ -564,6 +574,33 @@ export class Cloud {
 
   /** Trackers on the right half of the cloud name to the right, and the left half to the left. */
   leaderRight(id) { if (this.labelSide.has(id)) return this.labelSide.get(id); const [x] = this.knotOf(id); return x >= this.cx - 4; }
+}
+
+/** A frame: a hairline box, rulers on all four sides, crosshairs at the corners. */
+export function ruledRect(ctx, x0, y0, x1, y1, alpha = 1) {
+  const W = x1 - x0, H = y1 - y0;
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = `rgba(236,236,232,${0.09 * alpha})`;
+  ctx.beginPath(); ctx.rect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(W), Math.round(H)); ctx.stroke();
+  ctx.strokeStyle = `rgba(236,236,232,${0.3 * alpha})`;
+  ctx.beginPath();
+  const nx = Math.max(8, Math.round(W / 12)), ny = Math.max(8, Math.round(H / 12));
+  for (let i = 0; i <= nx; i++) {
+    const len = i % 4 === 0 ? 8 : 4, x = Math.round(x0 + (i / nx) * W) + 0.5;
+    ctx.moveTo(x, y0); ctx.lineTo(x, y0 - len); ctx.moveTo(x, y1); ctx.lineTo(x, y1 + len);
+  }
+  for (let i = 0; i <= ny; i++) {
+    const len = i % 4 === 0 ? 8 : 4, y = Math.round(y0 + (i / ny) * H) + 0.5;
+    ctx.moveTo(x0, y); ctx.lineTo(x0 - len, y); ctx.moveTo(x1, y); ctx.lineTo(x1 + len, y);
+  }
+  ctx.stroke();
+  ctx.strokeStyle = `rgba(236,236,232,${0.6 * alpha})`;
+  ctx.beginPath();
+  for (const [cx, cy] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) {
+    const X = Math.round(cx) + 0.5, Y = Math.round(cy) + 0.5;
+    ctx.moveTo(X - 14, Y); ctx.lineTo(X + 14, Y); ctx.moveTo(X, Y - 14); ctx.lineTo(X, Y + 14);
+  }
+  ctx.stroke();
 }
 
 function bracket(ctx, x, y, w, h, l) {

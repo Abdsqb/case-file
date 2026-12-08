@@ -1,12 +1,12 @@
 /* The calendar (views/Calendar.jsx): the cloud's ground and type (condense.css),
-   with the days in its ruled frame. No boxes: a day is the space between four
-   small crosses, and a chosen day is marked by corner brackets. */
+   with the days in its ruled frame. The grid's lines are points; a chosen day
+   is marked by corner brackets. */
 
 .cal-frame { position: absolute; }
-.cal-rule { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
-.cal-rule__edge { stroke: rgba(236, 236, 232, 0.34); stroke-width: 1; fill: none; shape-rendering: crispEdges; }
-.cal-rule__cross { stroke: rgba(236, 236, 232, 0.28); stroke-width: 1; fill: none; shape-rendering: crispEdges; }
-.cal-rule__box { stroke: rgba(236, 236, 232, 0.07); fill: none; }
+/* The lines themselves are points on the canvas behind (lib/condense/lattice.js);
+   this layer holds only the words. Arriving from the dashboard the words wait
+   for the points to settle. */
+.cd.is-arriving .cal-grid, .cd.is-arriving .cd-side, .cd.is-arriving .cal-top { animation: cd-in 0.6s ease 0.55s both; }
 
 .cal-grid { position: absolute; inset: 0; transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.25s ease; }
 .cal-grid.is-from-right { animation: cal-from-right 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
@@ -36,7 +36,7 @@
 }
 .cal-cell.is-sel::after { opacity: 1; }
 .cal-cell.is-over::after { opacity: 1; --c: var(--ink); }
-.cal-cell.is-over { background: rgba(236, 236, 232, 0.045); }
+.cal-cell.is-over { background: rgba(236, 236, 232, 0.025); }
 .cal-cell.is-out { opacity: 0.38; }
 
 .cal-num { display: block; font-size: 10px; line-height: 14px; letter-spacing: 1.6px; font-weight: 500; color: var(--ink-2); font-variant-numeric: tabular-nums; }
@@ -69,12 +69,12 @@
 .cal-wdate { color: var(--ink-2); margin-left: 4px; }
 .cal-wcol.is-today .cal-wdow, .cal-wcol.is-today .cal-wdate { color: var(--ink) !important; }
 .cal-wcol.is-sel .cal-wdow { text-decoration: underline; text-underline-offset: 5px; text-decoration-color: var(--ink-3); }
-.cal-wcol.is-over { background: rgba(236, 236, 232, 0.045); }
+.cal-wcol.is-over { background: rgba(236, 236, 232, 0.025); }
 .cal-wdue { position: absolute; left: 10px; right: 8px; top: 28px; display: flex; gap: 5px; flex-wrap: nowrap; overflow: hidden; }
 
 .cd .cal-block {
   position: absolute; display: grid; align-content: start; gap: 3px; overflow: hidden;
-  padding: 7px 8px !important; background: rgba(236, 236, 232, 0.035);
+  padding: 7px 8px !important; background-color: transparent;
   --c: rgba(236, 236, 232, 0.45);
   background-image:
     linear-gradient(var(--c), var(--c)), linear-gradient(var(--c), var(--c)),
@@ -86,10 +86,10 @@
   background-position: left top, left top, right top, right top, left bottom, left bottom, right bottom, right bottom;
   transition: background-color 0.15s ease;
 }
-.cal-block:hover { background-color: rgba(236, 236, 232, 0.07); }
+.cal-block:hover { background-color: rgba(236, 236, 232, 0.04); }
 .cal-block.is-past { opacity: 0.4; }
-.cal-block.is-live { --c: var(--ink); background-color: rgba(236, 236, 232, 0.09); }
-.cal-block.is-hot { --c: var(--ink); background-color: rgba(236, 236, 232, 0.1); }
+.cal-block.is-live { --c: var(--ink); }
+.cal-block.is-hot { --c: var(--ink); background-color: rgba(236, 236, 232, 0.05); }
 .cal-block__t { color: var(--ink) !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap !important; font-size: 9px !important; letter-spacing: 2px !important; }
 .cal-block__w { font-size: 10.5px; line-height: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cal-block__marks { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }

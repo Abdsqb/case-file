@@ -3,7 +3,9 @@
  *
  * Full screen, like the dashboard: the month (or the class week) in a ruled
  * frame in the middle, the chosen day on the left, the month's numbers on the
- * right. Nothing is a card.
+ * right. Nothing is a card. The lines of the grid are points, the same stuff
+ * as the cloud (lib/condense/lattice.js): arriving from the dashboard, the
+ * cloud's points spring into them; another month moves them to its lines.
  *
  *   tap a day          it opens on the left: what is due, the classes
  *   drag an entry      onto another day; it keeps its time, and can be undone
@@ -22,6 +24,8 @@ import '../calendar.css';
 import { TIMETABLE_CHANGED, getTimetable, updateTask } from '../lib/api.js';
 import { addDays, fmtTime, minutesOf, parseCalendar, sameDay, startOfDay, weekStartOf } from '../lib/ics.js';
 import { caseColor } from '../ui/nav.js';
+import { Lattice } from '../lib/condense/lattice.js';
+import { give } from '../lib/condense/handoff.js';
 import ScreenRuler, { Wordmark, buzz, menuRuler, screenAt, screenRuler, screensFor } from '../ui/ScreenRuler.jsx';
 import sampleIcs from '../data/class-calendar.ics?raw';
 
@@ -270,29 +274,15 @@ const SHORT = (d) => `${DOW3[d.getDay()]} ${d.getDate()}`;
 const short = (s, n = 30) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 const lateBy = (item, today) => Math.round((today - startOfDay(item.due)) / 86400000);
 
-/* The ruled edge of the frame: hairline sides, fine ticks, longer ticks where a
-   column or row meets the edge, crosshairs at the corners and a small cross at
-   every inner corner of the grid. One path, drawn once per size. */
-function framePath(W, H, xs, ys, top = 0) {
-  let d = '';
-  const arm = 14;
-  for (const [x, y] of [[0, 0], [W, 0], [0, H], [W, H]]) d += `M${x - arm} ${y}H${x + arm}M${x} ${y - arm}V${y + arm}`;
-  for (let x = 10; x < W - 4; x += 10) d += `M${x} 0v3M${x} ${H}v-3`;
-  for (let y = 10; y < H - 4; y += 10) d += `M0 ${y}h3M${W} ${y}h-3`;
-  for (const x of xs) d += `M${x} 0v8M${x} ${H}v-8`;
-  for (const y of ys) d += `M0 ${y}h8M${W} ${y}h-8`;
-  const cross = [];
-  for (const x of xs) for (const y of ys) cross.push(`M${x - 4} ${y}h8M${x} ${y - 4}v8`);
-  if (top) for (const x of xs) cross.push(`M${x} ${top - 4}v8`);
-  return { edge: d, cross: cross.join('') };
-}
-
 /* ---------------------------------- view ---------------------------------- */
 
 export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) {
   const nowTs = Number.isFinite(now) ? now : Date.now();
   const today = startOfDay(nowTs);
   const rootRef = useRef(null);
+  const canvasRef = useRef(null);
+  const lat = useRef(null);
+  const [arriving, setArriving] = useState(false);
 
   const [size, setSize] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
   useLayoutEffect(() => {
@@ -405,6 +395,7 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
 
   const shift = useCallback((n) => {
     buzz(6);
+    lat.current?.kick(n);
     setSlide((s) => ({ dir: n, n: s.n + 1 }));
     setHot(null);
     if (mode === 'month') {
@@ -499,16 +490,58 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
   const laneH = FH - WEEK_HEAD - 10;
   const yOfMin = (min) => WEEK_HEAD + ((min - (term?.fromMin ?? 0)) / (term?.span || 60)) * laneH;
 
-  const paths = useMemo(() => {
+  /* The lines, in screen coordinates, for the points to settle on. */
+  const latLayout = useMemo(() => {
+    const X = (x) => F.x0 + x, Y = (y) => F.y0 + y;
+    const lines = [], nodes = [], patches = [];
+    let glow = null;
     if (mode === 'month') {
-      const xs = Array.from({ length: 6 }, (_, i) => (i + 1) * cw);
-      const ys = Array.from({ length: month.weeks - 1 }, (_, i) => MONTH_HEAD + (i + 1) * rh);
-      return framePath(FW, FH, xs, [MONTH_HEAD, ...ys]);
+      const ys = [MONTH_HEAD, ...Array.from({ length: month.weeks - 1 }, (_, i) => MONTH_HEAD + (i + 1) * rh)];
+      ys.forEach((y, j) => lines.push({ x0: F.x0, y0: Y(y), x1: F.x1, y1: Y(y), a: j === 0 ? 0.62 : 0.46 }));
+      for (let i = 1; i < 7; i++) {
+        const x = X(i * cw);
+        lines.push({ x0: x, y0: Y(MONTH_HEAD), x1: x, y1: F.y1, a: 0.46 });
+        for (const y of ys) nodes.push([x, Y(y)]);
+      }
+      const t = month.cells.find((c) => c.today);
+      if (t) { const col = t.i % 7, row = Math.floor(t.i / 7); glow = { x0: X(col * cw), y0: Y(MONTH_HEAD + row * rh), x1: X((col + 1) * cw), y1: Y(MONTH_HEAD + (row + 1) * rh) }; }
+    } else {
+      lines.push({ x0: F.x0, y0: Y(WEEK_HEAD), x1: F.x1, y1: Y(WEEK_HEAD), a: 0.62 });
+      for (let i = 0; i < wcols; i++) {
+        const x = X(WEEK_AXIS + i * wcw);
+        lines.push({ x0: x, y0: F.y0, x1: x, y1: F.y1, a: i === 0 ? 0.52 : 0.4 });
+        nodes.push([x, Y(WEEK_HEAD)]);
+      }
+      if (term) {
+        for (const h of term.hours) lines.push({ x0: X(WEEK_AXIS), y0: Y(yOfMin(h)), x1: F.x1, y1: Y(yOfMin(h)), a: 0.22, gap: 3.4 });
+        week.cols.forEach((col, ci) => {
+          for (const m of col.meetings) {
+            const top = yOfMin(minutesOf(m.start)), bottom = yOfMin(minutesOf(m.end));
+            const lw = (wcw - 12) / (m.lanes || 1), x0 = WEEK_AXIS + ci * wcw + 6 + (m.lane || 0) * lw;
+            patches.push({ x0: X(x0), y0: Y(top + 2), x1: X(x0 + lw - 4), y1: Y(top + 2 + Math.max(20, bottom - top - 4)), a: m.end.getTime() <= nowTs ? 0.14 : 0.34 });
+          }
+        });
+        const ci = week.cols.findIndex((c) => c.today);
+        if (ci >= 0) glow = { x0: X(WEEK_AXIS + ci * wcw), y0: Y(WEEK_HEAD), x1: X(WEEK_AXIS + (ci + 1) * wcw), y1: F.y1 };
+      }
     }
-    const xs = Array.from({ length: wcols }, (_, i) => WEEK_AXIS + i * wcw).slice(1);
-    const ys = term ? term.hours.map((h) => yOfMin(h)) : [];
-    return framePath(FW, FH, [WEEK_AXIS, ...xs], ys, WEEK_HEAD);
-  }, [mode, FW, FH, cw, rh, month.weeks, wcols, wcw, term]); // eslint-disable-line react-hooks/exhaustive-deps
+    const round = (o) => JSON.parse(JSON.stringify(o, (k, v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v)));
+    return round({ frame: { x0: F.x0, y0: F.y0, x1: F.x1, y1: F.y1 }, lines, nodes, patches, glow });
+  }, [mode, F.x0, F.y0, F.x1, F.y1, month, week, term, cw, rh, wcols, wcw]); // eslint-disable-line react-hooks/exhaustive-deps
+  const latSig = JSON.stringify(latLayout);
+
+  /* The points: made once, sized with the window, moved to new lines when the
+     grid changes. Leaving, they stay behind for the next screen. */
+  useLayoutEffect(() => {
+    const l = new Lattice(canvasRef.current);
+    lat.current = l;
+    l.resize(window.innerWidth, window.innerHeight);
+    l.start();
+    if (l.snap) { setArriving(true); setTimeout(() => setArriving(false), 1200); }
+    return () => { give(l.snapshot()); l.stop(); };
+  }, []);
+  useLayoutEffect(() => { lat.current?.resize(size.w, size.h); }, [size.w, size.h]);
+  useLayoutEffect(() => { lat.current?.setLayout(latLayout); }, [latSig]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* Which day a point on the screen is over, in either mode. */
   const dayAt = useCallback((x, y) => {
@@ -573,6 +606,7 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
       setViews((v) => { if (v && v.pick !== pick && pick >= 0) buzz(4); return v ? { ...v, pick } : v; });
     } else if (g.axis === 'swipe') {
       setSwipe(dx);
+      if (lat.current) lat.current.shiftX = dx * 0.35;
     }
   };
   const endGesture = (ev, cancelled = false) => {
@@ -595,6 +629,7 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
     }
     if (g.axis === 'swipe') {
       setSwipe(0);
+      if (lat.current) lat.current.shiftX = 0;
       if (!cancelled && Math.abs(dx) > SWIPE_PX) shift(dx < 0 ? 1 : -1);
       return;
     }
@@ -630,6 +665,24 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [views, shift, toToday, pickMode]);
+
+  /* The lines around the day an entry is carried over light up. */
+  const overKey = drag?.over ? dayKey(drag.over) : '';
+  useEffect(() => {
+    const l = lat.current;
+    if (!l) return;
+    if (!overKey || !drag?.over) { l.highlight(null); return; }
+    if (mode === 'month') {
+      const c = month.cells.find((x) => sameDay(x.date, drag.over));
+      if (!c) { l.highlight(null); return; }
+      const col = c.i % 7, row = Math.floor(c.i / 7);
+      l.highlight({ x0: F.x0 + col * cw, y0: F.y0 + MONTH_HEAD + row * rh, x1: F.x0 + (col + 1) * cw, y1: F.y0 + MONTH_HEAD + (row + 1) * rh });
+    } else {
+      const ci = week.cols.findIndex((x) => sameDay(x.date, drag.over));
+      if (ci < 0) { l.highlight(null); return; }
+      l.highlight({ x0: F.x0 + WEEK_AXIS + ci * wcw, y0: F.y0, x1: F.x0 + WEEK_AXIS + (ci + 1) * wcw, y1: F.y1 });
+    }
+  }, [overKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- the chosen day ---- */
   const selDate = new Date(sel);
@@ -690,13 +743,14 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
   return (
     <div
       ref={rootRef}
-      className={`cd cal is-${mode}${L.portrait ? ' is-portrait' : ''}${views ? ' is-views' : ''}${drag ? ' is-carrying' : ''}`}
+      className={`cd cal is-${mode}${L.portrait ? ' is-portrait' : ''}${views ? ' is-views' : ''}${drag ? ' is-carrying' : ''}${arriving ? ' is-arriving' : ''}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={(e) => endGesture(e)}
       onPointerCancel={(e) => endGesture(e, true)}
       onWheel={onWheel}
     >
+      <canvas ref={canvasRef} className="cd-canvas" aria-hidden="true" />
       <Wordmark open={!!views?.menu} onToggle={() => setViews((v) => (v ? null : menuRuler()))} />
       <ScreenRuler ruler={views} list={SCREENS} onGo={(id) => { setViews(null); onGo?.(id); }} onHover={(k) => setViews((cur) => (cur ? { ...cur, pick: k } : cur))} />
 
@@ -708,12 +762,6 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
 
       {/* ---------------------------- the frame ---------------------------- */}
       <div className="cal-frame" style={{ left: F.x0, top: F.y0, width: FW, height: FH }}>
-        <svg className="cal-rule" width={FW} height={FH} aria-hidden="true">
-          <path d={paths.edge} className="cal-rule__edge" />
-          <path d={paths.cross} className="cal-rule__cross" />
-          <rect x="0.5" y="0.5" width={FW - 1} height={FH - 1} className="cal-rule__box" />
-        </svg>
-
         <div key={`${mode}-${slide.n}`} className={`cal-grid${slideClass}`} style={gridStyle}>
           {mode === 'month' ? (
             <>

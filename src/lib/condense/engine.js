@@ -140,11 +140,11 @@ export class Cloud {
     const scale = this.R / 400;
     const area = (this.w * this.h) / (1280 * 800);
 
-    const want = model.entries.reduce((s, e) => s + e.size * 2.2, 0);
-    const knotScale = want > 3600 ? 3600 / want : 1;
-    const haze = 4200;
-    const grain = Math.round(520 * area);
-    const total = grain + haze + 260 + Math.ceil(want * knotScale) + model.entries.length * 16 + 8;
+    const want = model.entries.reduce((s, e) => s + e.size * 3.4, 0);
+    const knotScale = want > 6400 ? 6400 / want : 1;
+    const haze = 9500;
+    const grain = Math.round(900 * area);
+    const total = grain + haze + 420 + Math.ceil(want * knotScale) + model.entries.length * 26 + 8;
     const g = group(total, ['kind', 'ent']);
     let i = 0;
     const put = (x, y, a, sz, k, kind, ent) => {
@@ -178,7 +178,7 @@ export class Cloud {
       j++;
     }
     // A faint warmth at the middle, where now is.
-    for (let j = 0; j < 260; j++) { const [x, y] = this.polar(r() * 360, Math.abs(gauss(r)) * 0.07); put(x, y, 0.2 + r() * 0.45, 0.8 + r() * 0.9, 0.04, 2, -1); }
+    for (let j = 0; j < 420; j++) { const [x, y] = this.polar(r() * 360, Math.abs(gauss(r)) * 0.07); put(x, y, 0.2 + r() * 0.45, 0.8 + r() * 0.9, 0.04, 2, -1); }
 
     this.pos = new Map(); this.knotR = new Map(); this.entIndex = new Map(); this.lateIds = [];
     const starts = new Map();
@@ -188,7 +188,7 @@ export class Cloud {
       this.entIndex.set(e.id, ei);
       if (e.dayDiff != null && e.dayDiff < 0) this.lateIds.push(e.id);
       const kr = rng(hash(e.id));
-      const n = Math.max(14, Math.round(e.size * 2.2 * knotScale));
+      const n = Math.max(24, Math.round(e.size * 3.4 * knotScale));
       const sg = (6 + Math.sqrt(e.size) * 0.95) * scale;
       this.knotR.set(e.id, sg);
       starts.set(e.id, [i, n]);
@@ -486,14 +486,21 @@ export class Cloud {
     const L = this.lens;
     ctx.lineWidth = 1;
     if (fieldA > 0.02) {
-      // Links between tracked entries, clipped at their brackets.
+      // Links only between tracked entries of the same case: each to the next
+      // of its case in the tracked order, clipped at their brackets.
       const tr = this.tracked.filter((id) => this.pos.has(id));
+      const lastOf = new Map(), pairs = [];
+      for (const id of tr) {
+        const c = this.model.entries[this.entIndex.get(id)]?.caseId;
+        if (lastOf.has(c)) pairs.push([lastOf.get(c), id]);
+        lastOf.set(c, id);
+      }
       ctx.strokeStyle = `rgba(236,236,232,${0.32 * fieldA})`;
       ctx.beginPath();
-      for (let k = 1; k < tr.length; k++) {
-        const [ax, ay] = this.nodeOf(tr[k - 1]), [bx, by] = this.nodeOf(tr[k]);
+      for (const [pa, pb] of pairs) {
+        const [ax, ay] = this.nodeOf(pa), [bx, by] = this.nodeOf(pb);
         const d = Math.hypot(bx - ax, by - ay); if (d < 1) continue;
-        const ua = (this.trackSize(tr[k - 1]) / 2 + 4) / d, ub = (this.trackSize(tr[k]) / 2 + 4) / d;
+        const ua = (this.trackSize(pa) / 2 + 4) / d, ub = (this.trackSize(pb) / 2 + 4) / d;
         if (ua + ub >= 1) continue;
         ctx.moveTo(ax + (bx - ax) * ua, ay + (by - ay) * ua); ctx.lineTo(bx - (bx - ax) * ub, by - (by - ay) * ub);
       }

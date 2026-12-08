@@ -32,6 +32,8 @@ import { dailySeries, dayDiff, flattenEntries, globalStats } from '../lib/metric
 import useTypewriter from '../ui/useTypewriter.js';
 import ScreenRuler, { Wordmark, menuRuler, screenAt, screenRuler, screensFor, useAltViews } from '../ui/ScreenRuler.jsx';
 
+/** How wide one letter of a tracker name runs (6px type, 1.9px tracking). */
+const TAG_CH = 6;
 const TRACK_KEY = 'casefile:cloud:track';
 const RINGS_KEY = 'casefile:cloud:rings';
 const HOLD_MS = 220;
@@ -439,25 +441,25 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       const [x, y] = cloud.knotOf(e.id);
       const s = cloud.trackSize(e.id);
       // Names lean away from the middle, unless that runs them off the screen.
-      const tw = 10 * Math.min(30, e.title.length + 4);
+      const tw = TAG_CH * Math.min(30, e.title.length + 4);
       let right = x >= cloud.cx - 4;
       if (right && x + s / 2 + 34 + tw > size.w - 12) right = false;
       else if (!right && x - s / 2 - 34 - tw < 12) right = true;
-      return { e, x, s, right, ax: right ? x + s / 2 + 34 : x - s / 2 - 34, top: y - s / 2 - 25, top0: y - s / 2 - 25, num: model.entries.indexOf(e) + 1 };
+      return { e, x, s, right, ax: right ? x + s / 2 + 34 : x - s / 2 - 34, top: y - s / 2 - 22, top0: y - s / 2 - 22, num: model.entries.indexOf(e) + 1 };
     }).sort((a, b) => a.top - b.top);
     const boxes = tracked.map((e) => { const [x, y] = cloud.knotOf(e.id); const s = cloud.trackSize(e.id); return { id: e.id, x0: x - s / 2 - 8, x1: x + s / 2 + 8, y0: y - s / 2, y1: y + s / 2 }; });
     // Each name tries a few places (either side, nudged up or down) and takes the
     // one that covers no other name, no other bracket and stays on the screen.
     for (const it of items) {
-      const tw = 10 * Math.min(30, it.e.title.length + 4);
+      const tw = TAG_CH * Math.min(30, it.e.title.length + 4);
       let best = null;
       for (const right of [it.right, !it.right]) {
-        for (const dy of [0, 40, -40, 80, -80, 120]) {
+        for (const dy of [0, 24, -24, 48, -48, 72]) {
           const top = it.top0 + dy;
           const base = right ? it.x + it.s / 2 + 34 : it.x - it.s / 2 - 34;
           let ax = base;
           for (const b of boxes) {
-            if (b.id === it.e.id || b.y1 < top || b.y0 > top + 34) continue;
+            if (b.id === it.e.id || b.y1 < top || b.y0 > top + 20) continue;
             const x0 = right ? ax : ax - tw, x1 = right ? ax + tw : ax;
             if (x0 < b.x1 && x1 > b.x0) ax = right ? b.x1 + 4 : b.x0 - 4;
           }
@@ -465,7 +467,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
           let cost = Math.abs(dy) * 0.6 + Math.abs(ax - base) * 0.3 + (right === it.right ? 0 : 30);
           if (x0 < 12 || x1 > size.w - 12) cost += 1000;
           if (top < 70) cost += 1000;
-          for (const p of placed) if (x0 < p.x1 && x1 > p.x0 && top < p.top + 38 && top + 38 > p.top) cost += 500;
+          for (const p of placed) if (x0 < p.x1 && x1 > p.x0 && top < p.top + 23 && top + 23 > p.top) cost += 500;
           if (!best || cost < best.cost) best = { cost, right, ax, base, top, x0, x1 };
         }
       }
@@ -483,9 +485,9 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
 
   // Ring names step aside for trackers' names.
   const clearOfTracks = (x, y, w) => !trackLabels.some((t) => {
-    const tw = 10 * Math.max(t.e.title.length + 4, 22);
+    const tw = TAG_CH * Math.max(t.e.title.length + 4, 22);
     const x0 = t.right ? t.ax : t.ax - tw, x1 = t.right ? t.ax + tw : t.ax;
-    return x < x1 && x + w > x0 && y < t.top + 40 && y + 16 > t.top;
+    return x < x1 && x + w > x0 && y < t.top + 24 && y + 16 > t.top;
   });
 
   const R = ready ? ruler() : null;

@@ -16,7 +16,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Lattice } from '../lib/condense/lattice.js';
 import { give } from '../lib/condense/handoff.js';
-import ScreenRuler, { Wordmark, buzz, menuRuler, screenAt, screenRuler, screensFor } from './ScreenRuler.jsx';
+import ScreenRuler, { Wordmark, buzz, menuRuler, screenAt, screenRuler, screensFor, useAltViews } from './ScreenRuler.jsx';
 
 const MOVE_PX = 10;
 
@@ -111,6 +111,7 @@ export function useField({ screen, onGo }) {
     setViews(null);
     if (pick >= 0) onGo?.(list[pick].id);
   };
+  useAltViews({ views, setViews, list, onGo });
   useEffect(() => {
     if (!views) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') setViews(null); };

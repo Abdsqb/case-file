@@ -30,7 +30,7 @@ import { buildModel, dayLabel, dueText, laterSlots, noonOf, readLine, rnFor, sta
 import * as clerk from '../lib/clerk.js';
 import { dailySeries, dayDiff, flattenEntries, globalStats } from '../lib/metrics.js';
 import useTypewriter from '../ui/useTypewriter.js';
-import ScreenRuler, { Wordmark, menuRuler, screenAt, screenRuler, screensFor } from '../ui/ScreenRuler.jsx';
+import ScreenRuler, { Wordmark, menuRuler, screenAt, screenRuler, screensFor, useAltViews } from '../ui/ScreenRuler.jsx';
 
 const TRACK_KEY = 'casefile:cloud:track';
 const RINGS_KEY = 'casefile:cloud:rings';
@@ -104,6 +104,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const [layout, setLayout] = useState(null);       // the opened entry's steps, placed
   const [slot, setSlot] = useState(-1);
   const [views, setViews] = useState(null);         // the pull-down ruler of screens: { x, top, y0, pick, menu }
+  useAltViews({ views, setViews, list: VIEWS, onGo });
   const [lensItems, setLensItems] = useState([]);
   const [text, setText] = useState('');
   const [toast, setToast] = useState(null);

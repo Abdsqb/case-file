@@ -26,7 +26,7 @@ import { addDays, fmtTime, minutesOf, parseCalendar, sameDay, startOfDay, weekSt
 import { caseColor } from '../ui/nav.js';
 import { Lattice } from '../lib/condense/lattice.js';
 import { give } from '../lib/condense/handoff.js';
-import ScreenRuler, { Wordmark, buzz, menuRuler, screenAt, screenRuler, screensFor } from '../ui/ScreenRuler.jsx';
+import ScreenRuler, { Wordmark, buzz, menuRuler, screenAt, screenRuler, screensFor, useAltViews } from '../ui/ScreenRuler.jsx';
 import sampleIcs from '../data/class-calendar.ics?raw';
 
 const MODE_KEY = 'casefile:calendar:mode';
@@ -563,6 +563,7 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
   const [drag, setDrag] = useState(null);   // { it, x, y, over }
   const [swipe, setSwipe] = useState(0);
   const [views, setViews] = useState(null);
+  useAltViews({ views, setViews, list: SCREENS, onGo });
   const justDragged = useRef(0);
 
   const onPointerDown = (ev) => {

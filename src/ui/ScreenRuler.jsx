@@ -6,12 +6,15 @@
  * where it is, so a pull that starts low still steps through every screen: the
  * steps shrink to fit the room below the finger. The first stretch picks
  * nothing, so letting go there cancels. The wordmark opens the same list as a
- * menu for a mouse.
+ * menu for a mouse, and so does the keyboard (useAltViews): tap Alt to open or
+ * close it, ↑ ↓ and Enter to pick; or hold Alt, step with ↓ ↑ and let go of
+ * Alt to go there, as Alt-Tab switches windows.
  *
  * Each view wires the pull into its own gesture code with screenRuler() and
  * screenAt(); this file draws the list and the wordmark.
  */
 
+import { useEffect, useRef } from 'react';
 import { NAV } from './nav.js';
 
 /* The screens, in the order the ruler lists them (the current one left out). */
@@ -39,9 +42,76 @@ export const menuRuler = () => ({ x: 32, top: 92, y0: 62, pick: -1, menu: true }
 
 export const buzz = (ms = 8) => { try { navigator.vibrate?.(ms); } catch { /* no vibration */ } };
 
+/**
+ * The screens from the keyboard. Alt alone (pressed and let go with nothing
+ * else) opens the menu or closes it; while it is open ↑ ↓ move and Enter goes.
+ * Alt held with ↓ or ↑ steps through the list, and letting go of Alt goes to
+ * the one it is on. Alt with any other key is left to the browser (Alt + ←
+ * is Back), and AltGr, which types characters, is never taken. Listens in the
+ * capture phase so a screen's own arrow keys (the calendar's months) wait
+ * while the list is open.
+ */
+export function useAltViews({ views, setViews, list, onGo }) {
+  const live = useRef(null);
+  live.current = { views, list, onGo };
+  useEffect(() => {
+    const s = { down: false, chord: false, stepped: false };
+    const step = (d) => setViews((v) => {
+      const base = v?.menu ? v : menuRuler();
+      const n = live.current.list.length;
+      return { ...base, pick: base.pick < 0 ? (d > 0 ? 0 : n - 1) : (base.pick + d + n) % n };
+    });
+    const go = (k) => { const { list: l, onGo: to } = live.current; setViews(null); if (l[k]) to?.(l[k].id); };
+    const isAlt = (e) => e.key === 'Alt' && !e.ctrlKey && !e.metaKey;
+    const onDown = (e) => {
+      if (e.key === 'Alt') {
+        e.preventDefault();               // Windows would otherwise put the focus on the browser's menu
+        if (!e.repeat && isAlt(e)) { s.down = true; s.chord = false; s.stepped = false; }
+        return;
+      }
+      if (s.down) {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault(); e.stopImmediatePropagation();
+          s.stepped = true; step(e.key === 'ArrowUp' ? -1 : 1); buzz(4);
+        } else s.chord = true;
+        return;
+      }
+      const v = live.current.views;
+      if (!v?.menu) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault(); e.stopImmediatePropagation();
+        step(e.key === 'ArrowUp' ? -1 : 1); buzz(4);
+      } else if (e.key === 'Enter' && v.pick >= 0) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        go(v.pick);
+      }
+    };
+    const onUp = (e) => {
+      if (e.key !== 'Alt' || !s.down) return;
+      s.down = false;
+      e.preventDefault();
+      if (s.chord) return;
+      const v = live.current.views;
+      if (s.stepped) { if (v?.menu && v.pick >= 0) go(v.pick); return; }
+      if (v && !v.menu) return;           // a pull is under way: leave it be
+      setViews(v ? null : menuRuler());
+      buzz(4);
+    };
+    const onBlur = () => { s.down = false; };   // Alt + Tab to another window
+    window.addEventListener('keydown', onDown, true);
+    window.addEventListener('keyup', onUp, true);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onDown, true);
+      window.removeEventListener('keyup', onUp, true);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [setViews]);
+}
+
 export function Wordmark({ open, onToggle }) {
   return (
-    <button type="button" className="cd-ui cd-brand" onClick={onToggle} aria-expanded={open} title="Other screens (or pull down on empty space)">
+    <button type="button" className="cd-ui cd-brand" onClick={onToggle} aria-expanded={open} title="Other screens (Alt, or pull down on empty space)">
       CASE FILE<span aria-hidden="true">{open ? '−' : '+'}</span>
     </button>
   );

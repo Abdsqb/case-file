@@ -338,3 +338,15 @@
    the points to land. */
 .cd.is-arriving .cd-tag, .cd.is-arriving .cd-side, .cd.is-arriving .cd-fieldmarks,
 .cd.is-arriving .cd-write, .cd.is-arriving .cd-count { animation: cd-in 0.6s ease 0.6s both; }
+
+/* Dividers. Every hairline on these screens is a run of points, not a solid
+   line (lib/condense/grain.js): one image with grain along its edges, laid on
+   whatever borders an element has. Width and outset are multiples of each
+   side's own border width, so a side without a border draws nothing and the
+   1px line becomes a 3px band of points centred on where it was. Important,
+   because the border shorthand (`border: 0` on every button here) resets
+   border-image too, and a row that is a button still has its line. */
+.cd * { border-image: var(--grain) 6 / 3 / 1 repeat !important; }
+.cd :is(.cd-keys__head, .cd-panel__top) { border-image-source: var(--grain-hi) !important; }
+/* Boxes, rings and underlines keep their solid lines. */
+.cd :is(.cd-step__box, .cal-box, .cd-slider__none, .pl-insert, .cd-link) { border-image: none !important; }

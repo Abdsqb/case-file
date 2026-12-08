@@ -13,6 +13,8 @@ import { listProjects } from './lib/api';
 import { onRemoteChange, startLive, typingSomewhere } from './lib/live.js';
 /* The dashboard is the cloud: full screen, in place of the shell. */
 import Condense from './views/Condense';
+/* The dividers on every screen of points, drawn as points (once). */
+import './lib/condense/grain.js';
 import NotesDrawer, { OPEN_NOTES } from './ui/NotesDrawer.jsx';
 import Streak from './ui/Streak.jsx';
 import TodayWindow from './ui/TodayWindow.jsx';

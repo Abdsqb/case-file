@@ -5,12 +5,14 @@
  * and these icons, so a screen added here turns up in all three.
  */
 
-import { CalendarDays, ChartColumn, Folder, GraduationCap, LayoutGrid, ListTodo, NotebookPen, Route, SlidersHorizontal } from 'lucide-react';
+import { CalendarDays, ChartColumn, Folder, GraduationCap, LayoutGrid, ListTodo, NotebookPen, Orbit, Route, SlidersHorizontal } from 'lucide-react';
 
 /* The screens, in the order the sidebar lists them. `short` is the phone's
    tab label, where a whole word does not fit. */
 export const NAV = [
   { id: 'dashboard', label: 'Dashboard', short: 'Home' },
+  /* The cloud: one entry at a time, full screen (views/Condense.jsx). */
+  { id: 'condense', label: 'Now', short: 'Now' },
   { id: 'cases', label: 'Case files', short: 'Cases' },
   { id: 'reporting', label: 'Reporting', short: 'Reports' },
   { id: 'calendar', label: 'Calendar', short: 'Calendar' },
@@ -21,6 +23,7 @@ export const NAV = [
 
 export const ICONS = {
   dashboard: LayoutGrid,
+  condense: Orbit,
   cases: Folder,
   reporting: ChartColumn,
   calendar: CalendarDays,

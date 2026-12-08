@@ -1,0 +1,127 @@
+/* The Now screen (views/Condense.jsx): near black, off-white, small wide
+   capitals for every word that is not the entry itself. Colour only in the
+   tiny dots: a case's, and red for late. */
+
+.cd {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  overflow: hidden;
+  background: #050506;
+  color: #ECECE8;
+  font-family: 'Manrope Variable', Manrope, system-ui, sans-serif;
+  font-weight: 300;
+  touch-action: none;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: default;
+}
+.cd-canvas { position: absolute; inset: 0; display: block; }
+.cd-vignette {
+  position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse at 50% 50%, transparent 58%, rgba(5, 5, 6, 0.8) 100%);
+}
+
+.cd button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+
+.cd-l {
+  font-size: 10px; line-height: 14px; letter-spacing: 3.2px; text-transform: uppercase;
+  font-weight: 500; color: rgba(236, 236, 232, 0.64); white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.cd-bright { color: #ECECE8; }
+.cd-dim { color: rgba(236, 236, 232, 0.36); }
+.cd-late { color: #FF5A4E; }
+.cd-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; margin-right: 9px; vertical-align: middle; position: relative; top: -1px; }
+.cd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.cd-brand {
+  position: absolute; left: 40px; top: 34px;
+  font-size: 13px; font-weight: 500; letter-spacing: 7px; color: #ECECE8;
+  padding: 10px 12px; margin: -10px -12px;   /* a finger's worth around the words */
+}
+.cd-brand span { opacity: 0.5; letter-spacing: 0; margin-right: 10px; }
+.cd-count { position: absolute; right: 40px; top: 36px; }
+
+.cd-readout, .cd-index, .cd-hint, .cd-foot {
+  position: absolute; left: 0; right: 0; text-align: center;
+  transition: opacity 0.25s ease;
+}
+.cd-readout { pointer-events: none; }
+.cd-readout .cd-link { pointer-events: auto; }
+.cd-readout { font-size: 10px; line-height: 14px; letter-spacing: 3.2px; font-weight: 500; color: rgba(236, 236, 232, 0.64); white-space: nowrap; }
+.cd-link { color: #ECECE8; border-bottom: 1px solid rgba(236, 236, 232, 0.5) !important; padding: 8px 0 4px !important; margin: -8px 0 -4px !important; letter-spacing: inherit; }
+.cd-index, .cd-hint { pointer-events: none; }
+.is-quiet { opacity: 0 !important; pointer-events: none !important; }
+
+.cd-side { position: absolute; padding: 14px 10px !important; margin: -14px -10px; transition: opacity 0.25s ease, color 0.2s ease; }
+.cd-side.is-left { left: 40px; }
+.cd-side.is-right { right: 40px; }
+.cd-side:hover { color: #ECECE8; }
+
+/* The one line. */
+.cd-write {
+  position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%);
+  width: min(620px, calc(100vw - 80px));
+  transition: opacity 0.25s ease;
+}
+.cd-input {
+  display: block; width: 100%;
+  background: transparent; border: 0; border-bottom: 1px solid rgba(236, 236, 232, 0.28);
+  color: #ECECE8; caret-color: #ECECE8;
+  font: 300 22px/32px 'Manrope Variable', Manrope, system-ui, sans-serif;
+  letter-spacing: -0.01em; text-align: center;
+  padding: 6px 0 8px; outline: none;
+  user-select: text; -webkit-user-select: text;
+  touch-action: manipulation;
+  transition: border-color 0.2s ease;
+}
+.cd-input::placeholder { color: rgba(236, 236, 232, 0.26); }
+.cd-input:focus { border-bottom-color: rgba(236, 236, 232, 0.6); }
+.cd .cd-input:focus, .cd .cd-input:focus-visible { outline: none !important; box-shadow: none !important; border-radius: 0 !important; }
+.cd-mirror { position: absolute; visibility: hidden; white-space: pre; font: 300 22px/32px 'Manrope Variable', Manrope, system-ui, sans-serif; letter-spacing: -0.01em; }
+.cd-read { position: absolute; left: 50%; top: calc(100% + 14px); transform: translateX(-50%); display: flex; gap: 26px; }
+
+.cd-foot { bottom: 24px; }
+.cd-foot .cd-link { padding: 10px 0 4px !important; }
+
+/* The ruler of days. */
+.cd-ruler { position: absolute; pointer-events: none; }
+.cd-ruler__line { position: absolute; left: 0; top: 0; width: 1px; background: rgba(236, 236, 232, 0.35); }
+.cd-was { position: absolute; left: -10px; top: -34px; }
+.cd-slot { position: absolute; left: 0; transform: translateY(-50%); padding-left: 26px; color: rgba(236, 236, 232, 0.36); transition: color 0.12s ease; }
+.cd-slot__tick { position: absolute; left: -12px; top: 50%; width: 12px; height: 1px; background: rgba(236, 236, 232, 0.45); }
+.cd-slot.is-on { color: #ECECE8; }
+.cd-slot.is-on::before {
+  content: ''; position: absolute; left: -5px; top: 50%; width: 9px; height: 9px; margin-top: -4.5px; border-radius: 50%; background: #ECECE8;
+}
+.cd-slot.is-on::after {
+  content: ''; position: absolute; left: 14px; right: -16px; top: -11px; bottom: -11px;
+  background:
+    linear-gradient(#ECECE8, #ECECE8) left top / 7px 1px no-repeat,
+    linear-gradient(#ECECE8, #ECECE8) left top / 1px 7px no-repeat,
+    linear-gradient(#ECECE8, #ECECE8) right top / 7px 1px no-repeat,
+    linear-gradient(#ECECE8, #ECECE8) right top / 1px 7px no-repeat,
+    linear-gradient(#ECECE8, #ECECE8) left bottom / 7px 1px no-repeat,
+    linear-gradient(#ECECE8, #ECECE8) left bottom / 1px 7px no-repeat,
+    linear-gradient(#ECECE8, #ECECE8) right bottom / 7px 1px no-repeat,
+    linear-gradient(#ECECE8, #ECECE8) right bottom / 1px 7px no-repeat;
+}
+.cd-letgo { position: absolute; left: 0; color: #ECECE8; }
+
+/* The lens's names. */
+.cd-tag { position: absolute; pointer-events: none; }
+.cd-tag.is-landed { animation: cd-land 3.2s ease both; }
+@keyframes cd-land { 0%, 30% { opacity: 0; } 40%, 85% { opacity: 1; } 100% { opacity: 0; } }
+.cd-rim { position: absolute; pointer-events: none; }
+.cd-now { position: absolute; width: 80px; text-align: center; pointer-events: none; }
+
+@media (max-width: 640px) {
+  .cd-brand { left: 20px; top: 22px; letter-spacing: 5px; }
+  .cd-count { right: 20px; top: 24px; }
+  .cd-side { display: none; }
+  .cd-read { flex-wrap: wrap; justify-content: center; gap: 8px 18px; width: calc(100vw - 40px); }
+  .cd-readout { white-space: normal; padding: 0 20px; }
+}

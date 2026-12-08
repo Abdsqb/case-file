@@ -30,13 +30,16 @@ const loadCalendar = () => import('./views/Calendar');
 const loadSettings = () => import('./views/Settings');
 const loadPlan = () => import('./views/Plan');
 const loadStudyPlan = () => import('./views/StudyPlan');
+/* Now: the cloud, full screen and in place of the shell (views/Condense.jsx). */
+const loadCondense = () => import('./views/Condense');
+const Condense = lazy(loadCondense);
 const CaseFiles = lazy(loadCaseFiles);
 const Reporting = lazy(loadReporting);
 const Calendar = lazy(loadCalendar);
 const Settings = lazy(loadSettings);
 const Plan = lazy(loadPlan);
 const StudyPlan = lazy(loadStudyPlan);
-const PRELOAD = [loadCaseFiles, loadReporting, loadCalendar, loadStudyPlan, loadPlan, loadSettings];
+const PRELOAD = [loadCondense, loadCaseFiles,loadReporting, loadCalendar, loadStudyPlan, loadPlan, loadSettings];
 
 const CLOCK_MS = 30000;         // drives overdue arithmetic only; nothing renders seconds
 
@@ -274,6 +277,19 @@ export default function App() {
     body = <Reporting projects={projects} now={now} onSelectCase={openCase} onRefresh={refresh} />;
   } else {
     body = <Settings projects={projects} now={now} />;
+  }
+
+  /* Now takes the whole window: no sidebar, no streak, no glass behind it to
+     re-blur every frame while its points move. Esc or the wordmark leaves. */
+  if (view === 'condense' && loaded && !(loadError && projects.length === 0)) {
+    return (
+      <>
+        <Suspense fallback={null}>
+          <Condense projects={projects} now={now} onMutate={refresh} onExit={() => go('dashboard')} onOpenCase={openCase} />
+        </Suspense>
+        <Standby />
+      </>
+    );
   }
 
   return (

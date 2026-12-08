@@ -251,3 +251,19 @@
 /* Dragging: the right column makes way for the ruler of days. */
 .cd-side { transition: opacity 0.18s ease; }
 .cd.is-drag .cd-side { opacity: 0; pointer-events: none; }
+
+/* An entry, opened: its halves either side of the frame, which stays put. */
+.cd-panel.is-left, .cd-panel.is-right { padding-left: 0; border-left: 0; }
+.cd-panel.is-right { animation-delay: 0.35s; }
+.cd-steps { display: grid; }
+.cd-steps .cd-write__field { margin-top: 12px; }
+.cd .cd-step {
+  display: grid; grid-template-columns: 22px 1fr 9px; gap: 8px; align-items: center;
+  width: 100%; min-height: 30px; padding: 6px 0 !important; text-align: left;
+}
+.cd-step__title { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ink); overflow-wrap: anywhere; }
+.cd-step__box { width: 9px; height: 9px; border: 1px solid var(--ink-3); transition: background-color 0.15s ease, border-color 0.15s ease; }
+.cd-step:hover .cd-step__box { border-color: var(--ink); }
+.cd-step.is-done .cd-step__title { color: var(--ink-3); text-decoration: line-through; text-decoration-color: var(--ink-3); }
+.cd-step.is-done .cd-step__box { background: var(--ink-2); border-color: transparent; }
+.cd-toast.is-detail { position: absolute; }

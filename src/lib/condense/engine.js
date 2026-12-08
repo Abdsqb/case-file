@@ -7,8 +7,9 @@
  * more is written in it. Chosen entries carry trackers (corner brackets, a
  * leader to their name, a line to the next one).
  *
- * Opening an entry zooms the camera into its knot until it is a cloud of its
- * own, with its steps as smaller clouds around it.
+ * Opening an entry leaves the frame where it is: the field thins away while
+ * its points come together, in the same square, into the entry's own cloud,
+ * with its steps as smaller clouds around it. Closing lets them go back.
  *
  * Groups of points, each a set of typed arrays:
  *   cloud   the archive (grain, a lobe of haze per case, the core, the knots)
@@ -37,7 +38,7 @@ function gauss(r) { let u = 0, v = 0; while (!u) u = r(); while (!v) v = r(); re
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 /* Fast at first, then a long slow settle: how the camera moves. */
 const easeOut = (t) => 1 - Math.pow(1 - t, 4);
-const ZOOM_MS = 1100;
+const ZOOM_MS = 900;
 const lerp = (a, b, t) => a + (b - a) * t;
 
 function group(cap, extra = []) {
@@ -55,7 +56,7 @@ export class Cloud {
     this.ctx = canvas.getContext('2d', { alpha: false });
     this.w = 0; this.h = 0; this.dpr = 1;
     this.cloud = group(1, ['kind', 'ent']);
-    this.detail = group(DETAIL_CAP, ['sat', 'tx', 'ty']);
+    this.detail = group(DETAIL_CAP, ['sat', 'tx', 'ty', 'ox', 'oy']);
     this.free = group(FREE_CAP, ['life']);
     this.freeAt = 0;
     this.model = null;
@@ -71,7 +72,6 @@ export class Cloud {
     this.ringRn = [];
     // Camera: z 0 is the field, 1 is inside an opened entry.
     this.z = 0; this.zT = 0; this.zFrom = 0; this.zAt = 0;
-    this.outR = 1e5; this.outRFrom = 1e5;
     this.openId = null; this.sats = []; this.satDone = new Map();
     this.cloudDim = 1; this.cloudDimT = 1;
     this.lens = { x: 0, y: 0, r: 130, on: 0, onT: 0 };
@@ -101,17 +101,13 @@ export class Cloud {
     if (this.portrait) {
       side = Math.max(240, Math.min(w - 80, h - 330));
       this.field = { cx: w / 2, cy: Math.min(h / 2, 70 + side / 2 + Math.max(0, (h - 330 - side) / 2)), side };
-      const s = Math.min(side * 0.62, h * 0.36);
-      this.panelTop = 70 + s + 36;
-      this.dframe = { cx: w / 2, cy: 70 + s / 2, side: s };
+      this.panelTop = this.field.cy + side / 2 + 24;
     } else {
       side = Math.max(240, Math.min(h - 120, w - 2 * 270));
       this.field = { cx: w / 2, cy: h / 2, side };
-      this.panelW = Math.max(290, Math.min(360, w * 0.26));
-      const room = w - this.panelW - 72;
-      const s = Math.min(side, room - 96);
-      this.dframe = { cx: 32 + room / 2, cy: h / 2, side: s };
+      this.panelW = Math.max(200, Math.min(280, (w - side) / 2 - 72));
     }
+    this.dframe = this.field;        // an opened entry stays in the same square
     this.cx = this.field.cx; this.cy = this.field.cy;
     this.R = side * 0.47;
     if (this.model) this.setModel(this.model, { keep: false });
@@ -129,14 +125,8 @@ export class Cloud {
     return { cx: lerp(f.cx, d.cx, e), cy: lerp(f.cy, d.cy, e), side: lerp(f.side, d.side, e) };
   }
 
-  /** Field coordinates → the screen, through the camera. */
-  cam(x, y) {
-    const e = this.z;
-    if (e < 0.0005 || this.openId == null) return [x, y];
-    const [kx, ky] = this.pos.get(this.openId) || [this.cx, this.cy];
-    const zoom = 1 + 3.2 * e;
-    return [kx + (x - kx) * zoom + (this.dframe.cx - kx) * e, ky + (y - ky) * zoom + (this.dframe.cy - ky) * e];
-  }
+  /** Field coordinates → the screen (there is no camera: the frame never moves). */
+  cam(x, y) { return [x, y]; }
 
   /* -------------------------------- the cloud ------------------------------- */
 
@@ -278,19 +268,22 @@ export class Cloud {
       const x = cx + Math.cos(a) * rd * ring, y = cy + Math.sin(a) * rd * ring, sz = Math.max(30, rd * 0.42);
       // Its name goes to the side it fits on: not off the screen, not under the panel.
       const wide = 10 * Math.min(32, s.title.length + 6);
-      const limit = this.portrait ? this.w - 16 : this.w - 60 - this.panelW;
+      const lo = D.cx - D.side / 2 + 10, hi = D.cx + D.side / 2 - 10;
       let right = Math.cos(a) >= -0.01;
-      if (right && x + sz / 2 + 32 + wide > limit) right = false;
-      else if (!right && x - sz / 2 - 32 - wide < 16) right = true;
+      if (right && x + sz / 2 + 32 + wide > hi) right = false;
+      else if (!right && x - sz / 2 - 32 - wide < lo) right = true;
       return { id: s.id, title: s.title, x, y, s: sz, done: !!s.completed, right };
     });
     for (const s of this.sats) this.satDone.set(s.id, s.done);
-    const [sx, sy] = this.cam(...this.knotOf(entry.id));
+    const cl = this.cloud;
+    const from = () => { for (let t = 0; t < 6; t++) { const j = (r() * cl.n) | 0; if (cl.kind[j] !== 0) return [cl.x[j], cl.y[j]]; } return [this.cx + gauss(r) * this.R * 0.5, this.cy + gauss(r) * this.R * 0.5]; };
     let i = 0;
     const put = (tx, ty, a, sz, sat) => {
       g.tx[i] = tx; g.ty[i] = ty; g.a[i] = a; g.sz[i] = sz; g.sat[i] = sat;
-      g.k[i] = 0.018 + r() * 0.03; g.d[i] = dampFor(g.k[i]); g.ph[i] = r() * 6.283;
-      if (!(refresh || same) || i >= prevN) { g.x[i] = sx + gauss(r) * 6; g.y[i] = sy + gauss(r) * 6; g.vx[i] = 0; g.vy[i] = 0; }
+      // Soft, unhurried springs, each a little different, so the cloud gathers
+      // rather than snaps; damped so nothing overshoots.
+      g.k[i] = 0.008 + r() * 0.026; g.d[i] = dampFor(g.k[i]); g.ph[i] = r() * 6.283;
+      if (!(refresh || same) || i >= prevN) { const [fx, fy] = from(); g.x[i] = g.ox[i] = fx; g.y[i] = g.oy[i] = fy; g.vx[i] = 0; g.vy[i] = 0; }
       i++;
     };
     for (let j = 0; j < main; j++) {
@@ -324,7 +317,6 @@ export class Cloud {
 
   setZ(target) {
     if (this.zT === target) return;
-    this.outRFrom = this.outR;
     this.zFrom = this.z; this.zT = target; this.zAt = performance.now();
   }
 
@@ -371,16 +363,10 @@ export class Cloud {
   frame(now) {
     const ctx = this.ctx; const T = (now - this.t0) / 1000;
     const amp = this.calm ? 0 : 1;
-    // The zoom runs on a clock: quick off the mark, then a long settle, never past.
+    // Opening and closing run on a clock: quick off the mark, then a long settle.
     const el = now - this.zAt;
     this.z = this.zFrom + (this.zT - this.zFrom) * easeOut(Math.min(1, el / ZOOM_MS));
     const e = this.z;
-    // Once zoomed in, what lies outside the square fades: the far edges first,
-    // the front moving in toward the frame. Zooming out, it comes back quickly.
-    const farthest = Math.hypot(this.w, this.h);
-    if (this.zT === 1) this.outR = farthest * (1 - ease(Math.min(1, Math.max(0, (el - 350) / 1150))));
-    else this.outR = this.outRFrom + (farthest - this.outRFrom) * Math.min(1, el / 450);
-    const D = this.dframe, outR = this.outR;
     this.cloudDim += (this.cloudDimT - this.cloudDim) * 0.12;
     this.lens.on += (this.lens.onT - this.lens.on) * 0.18;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -391,11 +377,8 @@ export class Cloud {
     const L = this.lens;
     const drag = this.drag;
     const dragEi = drag ? this.entIndex.get(drag.id) : -2;
-    const fadeCloud = 1 - 0.86 * e;
-    const zoom = 1 + 3.2 * e;
-    const [kx, ky] = this.openId != null ? this.knotOf(this.openId) : [0, 0];
-    const offX = (this.dframe.cx - kx) * e, offY = (this.dframe.cy - ky) * e;
-    const camOn = e > 0.0005 && this.openId != null;
+    const fadeCloud = 1 - 0.9 * e;
+    const opening = e > 0.0005 && this.openId != null;
     const openEi = this.openId != null ? this.entIndex.get(this.openId) : -2;
 
     // The cloud.
@@ -409,25 +392,17 @@ export class Cloud {
       g.x[i] += g.vx[i]; g.y[i] += g.vy[i];
       let a = g.a[i] * this.cloudDim;
       if (L.on > 0.01) { const d = Math.hypot(g.x[i] - L.x, g.y[i] - L.y); if (d < L.r) a = a + (g.a[i] - a) * L.on; }
-      if (camOn) {
-        if (g.ent[i] === openEi) a *= 1 - e;
-        else {
-          a *= fadeCloud;
-          const sx = kx + (g.x[i] - kx) * zoom + offX, sy = ky + (g.y[i] - ky) * zoom + offY;
-          const out = Math.max(Math.abs(sx - D.cx), Math.abs(sy - D.cy)) - D.side / 2;
-          if (out > 0) a *= Math.max(0, Math.min(1, (outR - out) / 90));
-        }
-      }
+      // While an entry is open the field thins to a faint ground; its own knot goes entirely.
+      if (opening) a *= g.ent[i] === openEi ? 1 - e : fadeCloud;
       g.m[i] = a;
     }
 
     // The opened entry.
     const dg = this.detail;
     if (dg.n) {
-      const [sx, sy] = this.cam(kx, ky);
       for (let i = 0; i < dg.n; i++) {
         let tx, ty;
-        if (this.zT === 0) { tx = sx; ty = sy; }
+        if (this.zT === 0) { tx = dg.ox[i]; ty = dg.oy[i]; }
         else { tx = dg.tx[i] + Math.sin(T * 0.6 + dg.ph[i]) * 0.9 * amp; ty = dg.ty[i] + Math.cos(T * 0.5 + dg.ph[i]) * 0.9 * amp; }
         dg.vx[i] = dg.vx[i] * dg.d[i] + (tx - dg.x[i]) * dg.k[i]; dg.vy[i] = dg.vy[i] * dg.d[i] + (ty - dg.y[i]) * dg.k[i];
         dg.x[i] += dg.vx[i]; dg.y[i] += dg.vy[i];
@@ -450,14 +425,12 @@ export class Cloud {
     // Points: one path per opacity band. The cloud goes through the camera.
     ctx.fillStyle = INK;
     for (const grp of [g, f, dg]) for (let i = 0; i < grp.n; i++) grp.band[i] = grp.m[i] < 0.03 ? 255 : Math.min(BANDS - 1, Math.floor(grp.m[i] * BANDS));
-    const grow = camOn ? Math.min(2.2, zoom * 0.7) : 1;
     for (let b = 0; b < BANDS; b++) {
       ctx.globalAlpha = (b + 0.6) / BANDS;
       ctx.beginPath();
       for (let i = 0; i < g.n; i++) {
         if (g.band[i] !== b) continue;
-        const s = g.sz[i] * Math.max(1, grow);
-        const x = camOn ? kx + (g.x[i] - kx) * zoom + offX : g.x[i], y = camOn ? ky + (g.y[i] - ky) * zoom + offY : g.y[i];
+        const s = g.sz[i], x = g.x[i], y = g.y[i];
         ctx.rect(x - s / 2, y - s / 2, s, s);
       }
       for (const grp of [f, dg]) for (let i = 0; i < grp.n; i++) { if (grp.band[i] !== b) continue; const s = grp.sz[i]; ctx.rect(grp.x[i] - s / 2, grp.y[i] - s / 2, s, s); }

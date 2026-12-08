@@ -628,7 +628,10 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
             now={now}
             index={model.entries.indexOf(open) + 1}
             total={model.entries.length}
-            style={cloud.portrait ? { left: 32, right: 32, top: cloud.panelTop, bottom: 28 } : { right: 32, width: cloud.panelW, top: cloud.dframe.cy - cloud.dframe.side / 2, height: cloud.dframe.side }}
+            split={!cloud.portrait}
+            leftStyle={cloud.portrait ? { left: 32, right: 32, top: field.y1 + 24, bottom: 24 } : { left: 32, width: Math.min(280, field.x0 - 72), top: field.y0, height: field.side }}
+            rightStyle={cloud.portrait ? undefined : { right: 32, width: Math.min(280, size.w - field.x1 - 72), top: field.y0, height: field.side }}
+            onToggleStep={toggleStep}
             onClose={closeEntry}
             onDone={() => complete(open)}
             onRedate={(due, label) => redate(open, due, label)}
@@ -641,7 +644,7 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
       ) : null}
 
       {mode === 'detail' && toast ? (
-        <div className={`cd-ui cd-toast is-detail${toast.error ? ' is-error' : ''}`} role="status" style={cloud.portrait ? undefined : { left: cloud.dframe.cx - cloud.dframe.side / 2, top: cloud.dframe.cy + cloud.dframe.side / 2 + 16 }}>
+        <div className={`cd-ui cd-toast is-detail${toast.error ? ' is-error' : ''}`} role="status" style={cloud.portrait ? undefined : { right: 32, top: 24, width: Math.min(280, size.w - field.x1 - 72) }}>
           <span className="cd-l">{toast.text}</span>
           {toast.undo ? <button type="button" className="cd-l cd-link" onClick={() => { toast.undo(); setToast(null); }}>UNDO</button> : null}
         </div>
@@ -654,7 +657,7 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
 
 const SLIDER_DAYS = 21;
 
-function Panel({ entry, now, index, total, style, onClose, onDone, onRedate, onPriority, onRename, onAddStep, onOpenCase }) {
+function Panel({ entry, now, index, total, split, leftStyle, rightStyle, onToggleStep, onClose, onDone, onRedate, onPriority, onRename, onAddStep, onOpenCase }) {
   const [title, setTitle] = useState(entry.title);
   useEffect(() => setTitle(entry.title), [entry.title]);
   const [step, setStep] = useState('');
@@ -674,8 +677,8 @@ function Panel({ entry, now, index, total, style, onClose, onDone, onRedate, onP
   const labelFor = (v) => (v === 'none' ? 'NO DATE' : v === 0 ? 'TODAY' : v === 1 ? 'TOMORROW' : dayLabel(today + v * DAY + DAY / 2));
   const commit = (v) => onRedate(v === 'none' ? null : noonOf(today + v * DAY + DAY / 2), labelFor(v));
 
-  return (
-    <aside className="cd-ui cd-panel" style={style} aria-label="Entry">
+  const info = (
+    <>
       <div className="cd-panel__top">
         <button type="button" className="cd-l cd-bright cd-link" onClick={onClose}>← CLOUD</button>
         <span className="cd-l cd-dim">{pad2(index)} / {pad2(total)}</span>
@@ -737,8 +740,22 @@ function Panel({ entry, now, index, total, style, onClose, onDone, onRedate, onP
         </div>
       </div>
 
-      <div className="cd-panel__block">
-        <div className="cd-l cd-dim">STEPS{entry.steps ? ` · ${entry.stepsDone} OF ${entry.steps} DONE` : ''}</div>
+    </>
+  );
+  const work = (
+    <>
+      <div className={split ? 'cd-panel__top' : 'cd-panel__block'}>
+        <span className={`cd-l ${split ? 'cd-bright' : 'cd-dim'}`}>STEPS</span>
+        <span className="cd-l cd-dim">{entry.steps ? `${entry.stepsDone} / ${entry.steps} DONE` : 'NONE YET'}</span>
+      </div>
+      <div className="cd-steps">
+        {entry.subs.map((sub, k) => (
+          <button key={sub.id} type="button" className={`cd-k cd-step${sub.completed ? ' is-done' : ''}`} onClick={() => onToggleStep(sub)} aria-pressed={sub.completed}>
+            <span className="cd-l cd-dim">{pad2(k + 1)}</span>
+            <span className="cd-step__title">{sub.title}</span>
+            <span className="cd-step__box" aria-hidden="true" />
+          </button>
+        ))}
         <form
           className="cd-write__field is-small"
           onSubmit={async (e) => { e.preventDefault(); const t = step; if (!t.trim()) return; setStep(''); if (!(await onAddStep(t))) setStep((cur) => cur || t); }}
@@ -752,6 +769,15 @@ function Panel({ entry, now, index, total, style, onClose, onDone, onRedate, onP
         <button type="button" className="cd-l cd-bright cd-link" onClick={onDone}>MARK DONE</button>
         <button type="button" className="cd-l cd-link" onClick={onOpenCase}>OPEN CASE ↗</button>
       </div>
-    </aside>
+    </>
   );
+  if (split) {
+    return (
+      <>
+        <aside className="cd-ui cd-panel is-left" style={leftStyle} aria-label="Entry">{info}</aside>
+        <aside className="cd-ui cd-panel is-right" style={rightStyle} aria-label="Steps">{work}</aside>
+      </>
+    );
+  }
+  return <aside className="cd-ui cd-panel" style={leftStyle} aria-label="Entry">{info}{work}</aside>;
 }

@@ -52,7 +52,7 @@
   font-size: 9px; line-height: 12px; font-weight: 600; letter-spacing: 4px; color: var(--ink);
   padding: 8px 10px !important; margin: -8px -10px;
 }
-.cd-brand span { opacity: 0.45; letter-spacing: 0; margin-right: 9px; }
+.cd-brand span { display: inline-block; width: 8px; opacity: 0.45; letter-spacing: 0; margin-left: 9px; text-align: center; }
 .cd-count { position: absolute; right: 32px; top: 28px; }
 
 @keyframes cd-in { from { opacity: 0; } to { opacity: 1; } }
@@ -250,7 +250,8 @@
 
 /* Dragging: the right column makes way for the ruler of days. */
 .cd-side { transition: opacity 0.18s ease; }
-.cd.is-drag .cd-side { opacity: 0; pointer-events: none; }
+.cd.is-drag .cd-side, .cd.is-views .cd-side { opacity: 0; pointer-events: none; }
+.cd.is-views .cd-write, .cd.is-views .cd-tag.is-track { opacity: 0.25; transition: opacity 0.18s ease; }
 
 /* An entry, opened: its halves either side of the frame, which stays put. */
 .cd-panel.is-left, .cd-panel.is-right { padding-left: 0; border-left: 0; }
@@ -267,3 +268,68 @@
 .cd-step.is-done .cd-step__title { color: var(--ink-3); text-decoration: line-through; text-decoration-color: var(--ink-3); }
 .cd-step.is-done .cd-step__box { background: var(--ink-2); border-color: transparent; }
 .cd-toast.is-detail { position: absolute; }
+
+/* --------------------------- the dashboard columns --------------------------- */
+
+/* Left: the clerk's brief. The one place the type is allowed to be large. */
+.cd-brief { align-content: start; overflow: hidden; }
+.cd-brief__hi { margin: 18px 0 0; font-size: 26px; line-height: 30px; font-weight: 300; letter-spacing: -0.4px; color: var(--ink); }
+.cd-brief__line { margin: 8px 0 0; font-size: 12.5px; line-height: 18px; font-weight: 400; color: var(--ink-2); }
+.cd-brief__line.is-late::before { content: ''; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--late); margin: 0 8px 1px 0; vertical-align: middle; }
+.cd-brief__read { display: grid; gap: 12px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--ink-4); overflow: hidden; }
+.cd-brief__text { margin: 0; font-size: 12px; line-height: 19px; font-weight: 300; color: var(--ink-2); white-space: pre-line; user-select: text; -webkit-user-select: text; }
+.cd-brief__text.is-wait { color: var(--ink-3); }
+.cd-brief__kicker { display: block; margin-bottom: 4px; transition: opacity 0.3s ease; }
+.cd-brief__kicker.is-waiting { opacity: 0; }
+.cd .cd-brief__again { justify-self: start; margin-top: 2px !important; }
+.cd .cd-brief__again:disabled { opacity: 0.5; cursor: default; }
+.cd-brief .typed__caret { display: inline-block; width: 1px; height: 12px; margin-left: 2px; background: var(--ink-2); vertical-align: -1px; }
+
+/* Right: the ledger. */
+.cd-an { align-content: start; gap: 0; overflow: hidden; }
+.cd-an__grid { display: grid; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--ink-4); }
+.cd-an__stat { display: grid; gap: 2px; padding: 12px 0 10px; }
+.cd-an__stat:nth-child(-n+3) { border-bottom: 1px solid var(--ink-4); }
+.cd-an__num { font-size: 20px; line-height: 22px; font-weight: 300; color: var(--ink); font-variant-numeric: tabular-nums; letter-spacing: -0.3px; }
+.cd-an__meter { position: relative; height: 1px; margin-top: 16px; background: var(--ink-4); }
+.cd-an__meter span { position: absolute; left: 0; top: -1px; height: 3px; background: var(--ink); transition: width 0.6s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.cd-an__chart { margin-top: 14px; }
+.cd-an__charthead { border-bottom: 0; }
+.cd-an__charthead .cd-l:last-child { display: inline-flex; align-items: center; gap: 5px; }
+.cd-an__key { display: inline-block; width: 6px; height: 6px; margin-left: 6px; }
+.cd-an__key.is-open { background: var(--ink-2); }
+.cd-an__key.is-closed { background: rgba(236, 236, 232, 0.22); }
+.cd-an__bars { display: block; width: 100%; height: 64px; margin-top: 4px; overflow: visible; }
+.cd-an__bars .is-open { fill: rgba(236, 236, 232, 0.5); }
+.cd-an__bars .is-closed { fill: rgba(236, 236, 232, 0.22); }
+.cd-an__bars .is-on.is-open { fill: var(--ink); }
+.cd-an__bars .is-on.is-closed { fill: var(--ink-2); }
+.cd-an__base { stroke: var(--ink-3); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.cd-an__cases { display: grid; margin-top: 14px; }
+.cd-an__case { display: grid; grid-template-columns: 6px minmax(0, 1fr) 48px 18px 18px; gap: 8px; align-items: center; min-height: 24px; border-bottom: 1px solid var(--ink-4); }
+.cd-an__dot { width: 5px; height: 5px; border-radius: 50%; }
+.cd-an__name { overflow: hidden; text-overflow: ellipsis; color: var(--ink) !important; }
+.cd-an__track { position: relative; height: 1px; background: var(--ink-4); }
+.cd-an__track span { position: absolute; left: 0; top: -1px; height: 3px; background: var(--ink-2); }
+.cd-an__n { text-align: right; }
+
+/* The ruler of screens: pulled down from empty space (or the wordmark). */
+.cd-views { position: absolute; width: 0; height: 100%; pointer-events: none; z-index: 3; animation: cd-in 0.18s ease both; }
+.cd-views.is-menu { pointer-events: none; }
+.cd-views.is-menu .cd-views__row { pointer-events: auto; }
+.cd-views__head { position: absolute; left: 24px; }
+.cd-views .cd-ruler__line { position: absolute; left: 0; width: 1px; background: rgba(236, 236, 232, 0.35); }
+.cd .cd-views__row { font-size: 10px; line-height: 14px; letter-spacing: 3.2px; font-weight: 500; padding: 8px 14px 8px 24px !important; }
+.cd-views__row { animation: cd-in 0.25s ease both; }
+.cd-views__row:nth-of-type(2) { animation-delay: 0.03s; }
+.cd-views__row:nth-of-type(3) { animation-delay: 0.06s; }
+.cd-views__row:nth-of-type(4) { animation-delay: 0.09s; }
+.cd-views__row:nth-of-type(5) { animation-delay: 0.12s; }
+.cd-views__row:nth-of-type(6) { animation-delay: 0.15s; }
+.cd-views__veil { position: absolute; left: -60px; width: 300px; background: radial-gradient(closest-side, rgba(5, 5, 6, 0.92), rgba(5, 5, 6, 0.7) 60%, rgba(5, 5, 6, 0)); }
+
+/* Up next, under the brief: the queue's head, one tap from opening. */
+.cd-brief__next { display: grid; margin-top: 22px; }
+.cd .cd-brief__row { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; gap: 10px; width: 100%; min-height: 30px; }
+.cd-brief__what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ink-2); transition: color 0.15s ease; }
+.cd-brief__row:hover .cd-brief__what { color: var(--ink); }

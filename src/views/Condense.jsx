@@ -1,5 +1,5 @@
 /**
- * Condense.jsx — the cloud.
+ * Condense.jsx — the cloud, which is the dashboard.
  *
  * The archive as one field of points in a square frame (lib/condense/engine.js):
  * the middle is now, distance out is time until due, direction is the case.
@@ -11,6 +11,10 @@
  *   hold still       a lens; only what is under it is named; lift on one to open it
  *   type             one line; the case and the day are read from the words,
  *                    and a ghost tracker shows where it will land
+ *   pull down        on empty space: a ruler of the other screens; let go on
+ *                    one to go there (the wordmark opens the same list)
+ *
+ * Either side of the frame: the clerk's brief on the left, analytics on the right.
  *
  * Every change can be undone from the status line for a few seconds.
  * Keys: Esc backs out, Ctrl+Z undoes, typing goes to the line.
@@ -21,13 +25,22 @@ import '@fontsource-variable/manrope';
 import '../condense.css';
 import { createSubtask, createTask, deleteTask, updateTask } from '../lib/api.js';
 import { Cloud } from '../lib/condense/engine.js';
-import { buildModel, dayLabel, dueText, laterSlots, noonOf, readLine, rnFor, startOfDay, DAY, EDGE_DAYS } from '../lib/condense/model.js';
+import { buildModel, dayLabel, dueText, laterSlots, noonOf, readLine, rnFor, startOfDay, DAY } from '../lib/condense/model.js';
+import * as clerk from '../lib/clerk.js';
+import { dailySeries, dayDiff, flattenEntries, globalStats } from '../lib/metrics.js';
+import useTypewriter from '../ui/useTypewriter.js';
+import { NAV } from '../ui/nav.js';
 
 const TRACK_KEY = 'casefile:cloud:track';
 const RINGS_KEY = 'casefile:cloud:rings';
 const HOLD_MS = 220;
 const MOVE_PX = 10;
 const RINGS = [{ days: 1, label: 'TOMORROW' }, { days: 7, label: '1 WEEK' }, { days: 14, label: '2 WEEKS' }];
+/* The other screens, in the order the pull-down ruler lists them. */
+const VIEW_ORDER = ['calendar', 'plan', 'reporting', 'studyplan', 'cases', 'settings'];
+const VIEWS = VIEW_ORDER.map((id) => NAV.find((n) => n.id === id)).filter(Boolean);
+const VIEW_GAP = 44;
+const VIEW_DEAD = 30;
 
 const readStr = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const writeStr = (k, v) => { try { localStorage.setItem(k, String(v)); } catch { /* private mode */ } };
@@ -50,7 +63,7 @@ function agoText(ms, now) {
   return days <= 0 ? 'OPENED TODAY' : days === 1 ? 'OPENED YESTERDAY' : `OPENED ${days}D AGO`;
 }
 
-export default function Condense({ projects, now, onMutate, onExit, onOpenCase }) {
+export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) {
   const rootRef = useRef(null);
   const canvasRef = useRef(null);
   const writeRef = useRef(null);
@@ -62,11 +75,12 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
   const model = useMemo(() => buildModel(projects, now, overrides), [projects, now, overrides]);
   const [plotted, setPlotted] = useState(0);        // bumps once the engine has the model
 
-  const [mode, setMode] = useState('field');        // field | look | drag | detail
+  const [mode, setMode] = useState('field');        // field | look | drag | views | detail
   const [openId, setOpenId] = useState(null);
   const open = model.entries.find((e) => e.id === openId) || null;
   const [layout, setLayout] = useState(null);       // the opened entry's steps, placed
   const [slot, setSlot] = useState(-1);
+  const [views, setViews] = useState(null);         // the pull-down ruler of screens: { x, top, y0, pick, menu }
   const [lensItems, setLensItems] = useState([]);
   const [text, setText] = useState('');
   const [toast, setToast] = useState(null);
@@ -79,7 +93,7 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
   const tracked = useMemo(() => (track === 'off' ? [] : model.entries.filter((e) => track === 'all' || e.priority === 'high').slice(0, 16)), [model, track]);
 
   const S = useRef({});
-  S.current = { model, mode, slot, slots, open, size, text };
+  S.current = { model, mode, slot, slots, open, size, text, views };
 
   /* ------------------------------ the engine ------------------------------ */
 
@@ -242,6 +256,22 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
     return { x, top, gap, rows: S.current.slots.map((s, k) => top + k * gap) };
   };
 
+  // The ruler of screens hangs from where the pull started, kept on the screen.
+  // The row follows how far the finger has travelled, not where it is, so a
+  // pull that starts low still steps through every screen: the steps shrink to
+  // fit the room below the finger. The first stretch picks nothing (let go there
+  // to cancel).
+  const viewsRuler = (x0, y0) => {
+    const { w, h } = S.current.size;
+    const top = Math.max(84, Math.min(y0 + 56, h - 40 - (VIEWS.length - 1) * VIEW_GAP));
+    const step = Math.max(18, Math.min(VIEW_GAP, (h - 16 - y0 - VIEW_DEAD) / VIEWS.length));
+    return { x: Math.max(40, Math.min(x0 - 10, w - 220)), top, y0: Math.min(y0, top - 24), start: y0, step };
+  };
+  const viewAt = (vr, y) => {
+    const t = y - vr.start - VIEW_DEAD;
+    return t < 0 ? -1 : Math.min(VIEWS.length - 1, Math.floor(t / vr.step));
+  };
+
   const lensUpdate = (x, y) => {
     const cloud = engine.current;
     cloud.moveLens(x, y);
@@ -260,6 +290,7 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
 
   const onPointerDown = (ev) => {
     if (ev.button > 0 || G.current) return;
+    if (S.current.views?.menu) { if (!ev.target.closest('.cd-views')) setViews(null); return; }
     if (ev.target.closest('input, textarea, button, a, .cd-ui')) return;
     const x = ev.clientX, y = ev.clientY;
     try { rootRef.current.setPointerCapture(ev.pointerId); } catch { /* already gone */ }
@@ -288,9 +319,21 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
     if (!g.axis) {
       if (Math.hypot(dx, dy) < MOVE_PX) return;
       clearTimeout(g.hold);
-      if (!g.knot || S.current.mode !== 'field') { g.axis = 'none'; return; }
-      g.axis = 'drag';
-      setMode('drag');
+      // Pulling down on empty space brings out the ruler of screens.
+      if (!g.knot && S.current.mode === 'field' && dy > 0 && dy > Math.abs(dx) * 1.2) {
+        g.axis = 'views';
+        g.vr = viewsRuler(g.x0, g.y0);
+        engine.current.cloudDimT = 0.4;
+        setMode('views');
+        setViews({ ...g.vr, pick: -1 });
+        buzz(4);
+      } else if (!g.knot || S.current.mode !== 'field') { g.axis = 'none'; return; }
+      else { g.axis = 'drag'; setMode('drag'); }
+    }
+    if (g.axis === 'views') {
+      const pick = viewAt(g.vr, g.y);
+      if (pick !== S.current.views?.pick) { setViews({ ...g.vr, pick }); if (pick >= 0) buzz(4); }
+      return;
     }
     if (g.axis !== 'drag') return;
     const cloud = engine.current;
@@ -314,6 +357,13 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
       setMode('field');
       const pick = cancelled ? null : cloud.near(g.x, g.y, 64)[0];
       if (pick) openEntry(pick.e);
+      return;
+    }
+    if (g.axis === 'views') {
+      const pick = cancelled ? -1 : viewAt(g.vr, g.y);
+      cloud.cloudDimT = 1;
+      setViews(null); setMode('field');
+      if (pick >= 0) onGo?.(VIEWS[pick].id);
       return;
     }
     if (g.axis === 'drag') {
@@ -345,8 +395,8 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
       const st = S.current;
       if (e.key === 'Escape') {
         if (typing) { if (e.target === inputRef.current && st.text) setText(''); else e.target.blur(); return; }
+        if (st.views) { setViews(null); return; }
         if (st.mode === 'detail') { closeEntry(); return; }
-        onExit?.();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); toastRef.current?.undo?.(); setToast(null); return; }
@@ -355,7 +405,7 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [closeEntry, onExit]);
+  }, [closeEntry]);
 
   /* -------------------------------- layout -------------------------------- */
 
@@ -438,26 +488,43 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
     >
       <canvas ref={canvasRef} className="cd-canvas" aria-hidden="true" />
 
-      <button type="button" className="cd-ui cd-brand" onClick={onExit} title="Back to the app">
-        <span aria-hidden="true">←</span>CASE FILE
+      <button
+        type="button"
+        className="cd-ui cd-brand"
+        onClick={() => setViews((v) => (v ? null : { x: 32, top: 92, y0: 62, pick: -1, menu: true }))}
+        aria-expanded={!!views?.menu}
+        title="Other screens (or pull down on empty space)"
+      >
+        CASE FILE<span aria-hidden="true">{views?.menu ? '−' : '+'}</span>
       </button>
+
+      {/* The ruler of screens: pulled down from empty space, or opened from the wordmark. */}
+      {views ? (
+        <nav className={`cd-views${views.menu ? ' is-menu cd-ui' : ''}`} style={{ left: views.x, top: 0 }} aria-label="Screens">
+          <div className="cd-views__veil" style={{ top: views.y0 - 40, height: views.top + (VIEWS.length - 1) * VIEW_GAP - views.y0 + 80 }} />
+          <div className="cd-l cd-dim cd-views__head" style={{ top: views.y0 - 6 }}>GO TO</div>
+          <div className="cd-ruler__line" style={{ top: views.y0 + 12, height: views.top + (VIEWS.length - 1) * VIEW_GAP - views.y0 - 4 }} />
+          {VIEWS.map((v, k) => (
+            <button
+              key={v.id}
+              type="button"
+              tabIndex={views.menu ? 0 : -1}
+              className={`cd-l cd-slot cd-views__row${k === views.pick ? ' is-on' : ''}`}
+              style={{ top: views.top + k * VIEW_GAP }}
+              onClick={() => { setViews(null); onGo?.(v.id); }}
+              onPointerEnter={() => { if (views.menu) setViews((cur) => (cur ? { ...cur, pick: k } : cur)); }}
+            >
+              <span className="cd-slot__tick" />{v.label.toUpperCase()}
+            </button>
+          ))}
+        </nav>
+      ) : null}
 
       {/* Either side of the frame: what the field means, and what is in it. */}
       {ready && inField && !cloud.portrait ? (
         <>
-          <div className="cd-side cd-keys" style={{ left: 32, top: field.y0, width: Math.min(210, field.x0 - 72) }} aria-hidden="true">
-            <div className="cd-keys__head"><span className="cd-l cd-bright">FIELD</span><span className="cd-l cd-dim">{dateText}</span></div>
-            <div className="cd-k"><span className="cd-l cd-dim">CENTRE</span><span className="cd-l">NOW</span></div>
-            <div className="cd-k"><span className="cd-l cd-dim">EDGE</span><span className="cd-l">{Math.round(EDGE_DAYS / 7)} WEEKS</span></div>
-            <div className="cd-k"><span className="cd-l cd-dim">CLOSER</span><span className="cd-l">SOONER</span></div>
-            <div className="cd-k"><span className="cd-l cd-dim">DIRECTION</span><span className="cd-l">CASE</span></div>
-          </div>
-          <div className="cd-side cd-keys" style={{ right: 32, top: field.y0, width: Math.min(210, size.w - field.x1 - 72) }} role="status">
-            <div className="cd-keys__head"><span className="cd-l cd-bright">OPEN</span><span className="cd-l cd-bright">{model.entries.length}</span></div>
-            <div className="cd-k"><span className="cd-l cd-dim">LATE</span><span className={`cd-l${model.late ? ' cd-late' : ''}`}>{model.late}</span></div>
-            <div className="cd-k"><span className="cd-l cd-dim">HIGH</span><span className="cd-l">{model.high}</span></div>
-            <div className="cd-k"><span className="cd-l cd-dim">FOR TODAY</span><span className="cd-l">{model.forToday}</span></div>
-          </div>
+          <Brief projects={projects} now={now} model={model} onPick={openEntry} style={{ left: 32, top: field.y0, width: Math.min(280, field.x0 - 72), maxHeight: field.y1 - field.y0 - 150 }} />
+          <Analytics projects={projects} now={now} model={model} style={{ right: 32, top: field.y0, width: Math.min(240, size.w - field.x1 - 72), maxHeight: field.y1 - field.y0 - 120 }} />
         </>
       ) : null}
       {ready && cloud.portrait && inField ? (
@@ -574,7 +641,7 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
       ) : null}
 
       {inField && ready ? (
-        <div className="cd-ui cd-side cd-controls" style={cloud.portrait ? undefined : { right: 32, bottom: size.h - field.y1, width: Math.min(210, size.w - field.x1 - 72) }}>
+        <div className="cd-ui cd-side cd-controls" style={cloud.portrait ? undefined : { right: 32, bottom: size.h - field.y1, width: Math.min(240, size.w - field.x1 - 72) }}>
           {toast ? (
             <div className={`cd-toast${toast.error ? ' is-error' : ''}`} role="status">
               <span className="cd-l">{toast.text}</span>
@@ -649,6 +716,196 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
           {toast.undo ? <button type="button" className="cd-l cd-link" onClick={() => { toast.undo(); setToast(null); }}>UNDO</button> : null}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/* --------------------------------- the brief -------------------------------- */
+
+/* The clerk's read of the archive, typed out once, under a greeting and the one
+   line that is true before anything else (the worst thing first). */
+function Brief({ projects, now, model, onPick, style }) {
+  const [onDuty, setOnDuty] = useState(null);
+  const [read, setRead] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    clerk.status().then((st) => { if (alive) setOnDuty(!!st.ready); }).catch(() => { if (alive) setOnDuty(false); });
+    return () => { alive = false; };
+  }, []);
+  const fetchBrief = useCallback(async (force = false) => {
+    setBusy(true);
+    try { setRead(await clerk.brief({ force })); } catch { setRead(null); } finally { setBusy(false); }
+  }, []);
+  useEffect(() => { if (onDuty) fetchBrief(false); }, [onDuty, fetchBrief]);
+
+  const stats = useMemo(() => globalStats(projects, now), [projects, now]);
+  const hour = new Date(now).getHours();
+  const part = hour < 5 ? 'night' : hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : hour < 22 ? 'evening' : 'night';
+  const n = projects.length;
+  const across = `across ${n} ${n === 1 ? 'case' : 'cases'}`;
+  const headline = stats.overdue
+    ? `${stats.overdue} past due. ${stats.open} open ${across}.`
+    : stats.open ? `Nothing is late. ${stats.open} open ${across}.` : 'Nothing open. The archive is clear.';
+  const date = new Date(now).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }).toUpperCase();
+
+  return (
+    <section className="cd-ui cd-side cd-brief" style={style} aria-label="Brief">
+      <div className="cd-k cd-keys__head"><span className="cd-l cd-bright">BRIEF</span><span className="cd-l cd-dim">{date}</span></div>
+      <h1 className="cd-brief__hi">Good {part}.</h1>
+      <p className={`cd-brief__line${stats.overdue ? ' is-late' : ''}`}>{headline}</p>
+      {onDuty && (read || busy) ? (
+        <div className="cd-brief__read">
+          {read ? (
+            <>
+              <TypedBrief work={read.work ?? read.body ?? ''} news={read.news} />
+              <button type="button" className="cd-l cd-link cd-brief__again" onClick={() => fetchBrief(true)} disabled={busy}>
+                {busy ? 'READING…' : 'READ AGAIN'}
+              </button>
+            </>
+          ) : <p className="cd-brief__text is-wait">Reading the archive…</p>}
+        </div>
+      ) : null}
+      {model.entries.length ? (
+        <div className="cd-brief__next">
+          <div className="cd-k"><span className="cd-l cd-dim">UP NEXT</span><span className="cd-l cd-dim">DUE</span></div>
+          {model.entries.slice(0, 4).map((e) => (
+            <button key={e.id} type="button" className="cd-k cd-brief__row" onClick={() => onPick?.(e)} title={`${e.title} — ${e.caseName}`}>
+              <span className="cd-an__dot" style={{ background: e.due != null && e.dayDiff < 0 ? 'var(--late)' : e.color }} />
+              <span className="cd-brief__what">{e.title}</span>
+              <span className={`cd-l${e.due != null && e.dayDiff < 0 ? ' cd-late' : ''}`}>{e.due == null ? '—' : dueText(e, now).replace(/^DUE /, '')}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function TypedBrief({ work, news }) {
+  const full = news ? `${work}\n${news}` : work;
+  const { n, done } = useTypewriter(full);
+  const inNews = n > work.length;
+  const typed = (text, count, caret) => (
+    <span aria-hidden="true">
+      {text.slice(0, count)}
+      {caret ? <span className={`typed__caret${done ? ' is-done' : ''}`}>{'\u2060'}</span> : null}
+      <span className="typed__rest">{text.slice(count)}</span>
+    </span>
+  );
+  return (
+    <>
+      <p className="cd-brief__text"><span className="sr-only">{work}</span>{typed(work, Math.min(n, work.length), !inNews)}</p>
+      {news ? (
+        <p className="cd-brief__text">
+          <span className={`cd-l cd-dim cd-brief__kicker${inNews ? '' : ' is-waiting'}`}>ON THE WIRE</span>
+          <span className="sr-only">{news}</span>
+          {typed(news, Math.max(0, n - work.length - 1), inNews)}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/* ------------------------------- the analytics ------------------------------ */
+
+const SPAN = 30;
+
+/* The numbers, a meter, the last month as opened-over / closed-under bars, and
+   what is open in each case. */
+function Analytics({ projects, now, model, style }) {
+  const stats = useMemo(() => globalStats(projects, now), [projects, now]);
+  const series = useMemo(() => dailySeries(projects, now, SPAN), [projects, now]);
+  const week = useMemo(() => {
+    let k = 0;
+    for (const e of flattenEntries(projects)) {
+      if (!e || e.completed || e.dueDate == null) continue;
+      const d = dayDiff(e.dueDate, now);
+      if (d >= 0 && d <= 6) k += 1;
+    }
+    return k;
+  }, [projects, now]);
+  const byCase = useMemo(() => {
+    const m = new Map(model.cases.map((c) => [c.id, { ...c, open: 0, late: 0 }]));
+    for (const e of model.entries) { const c = m.get(e.caseId); if (c) { c.open += 1; if (e.due != null && e.dayDiff < 0) c.late += 1; } }
+    return [...m.values()].filter((c) => c.open > 0).sort((a, b) => b.open - a.open);
+  }, [model]);
+  const [hover, setHover] = useState(-1);
+
+  const pct = Math.round(stats.completion * 100);
+  const max = Math.max(1, ...series.opened, ...series.closed);
+  const W = 200, H = 64, mid = H / 2, bw = W / SPAN;
+  const top = Math.max(1, ...byCase.map((c) => c.open));
+  const dayOf = (i) => {
+    const d = new Date(startOfDay(now) - (SPAN - 1 - i) * DAY);
+    return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }).toUpperCase();
+  };
+  const sumO = series.opened.reduce((a, b) => a + b, 0), sumC = series.closed.reduce((a, b) => a + b, 0);
+
+  return (
+    <section className="cd-ui cd-side cd-an" style={style} aria-label="Analytics">
+      <div className="cd-k cd-keys__head"><span className="cd-l cd-bright">LEDGER</span><span className="cd-l cd-dim">ALL CASES</span></div>
+      <div className="cd-an__grid">
+        <Stat label="OPEN" value={stats.open} />
+        <Stat label="LATE" value={stats.overdue} late={stats.overdue > 0} />
+        <Stat label="HIGH" value={stats.high} />
+        <Stat label="TODAY" value={model.forToday} />
+        <Stat label="7 DAYS" value={week} />
+        <Stat label="DONE" value={`${pct}%`} />
+      </div>
+
+      <div className="cd-an__meter" role="img" aria-label={`${stats.done} of ${stats.total} done`}>
+        <span style={{ width: `${pct}%` }} />
+      </div>
+      <div className="cd-k"><span className="cd-l cd-dim">COMPLETE</span><span className="cd-l">{stats.done} / {stats.total}</span></div>
+
+      <div className="cd-an__chart">
+        <div className="cd-k cd-an__charthead">
+          <span className="cd-l cd-dim">{hover >= 0 ? dayOf(hover) : 'LAST 30 DAYS'}</span>
+          <span className="cd-l">
+            <span className="cd-an__key is-open" />{hover >= 0 ? series.opened[hover] : sumO} IN
+            <span className="cd-an__key is-closed" />{hover >= 0 ? series.closed[hover] : sumC} OUT
+          </span>
+        </div>
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="cd-an__bars" onPointerLeave={() => setHover(-1)} aria-label="Entries opened (above the line) and closed (below) per day, last 30 days" role="img">
+          {series.opened.map((v, i) => {
+            const ho = (v / max) * (mid - 3), hc = (series.closed[i] / max) * (mid - 3);
+            const on = hover === i;
+            return (
+              <g key={i} onPointerEnter={() => setHover(i)}>
+                <rect x={i * bw} y={0} width={bw} height={H} fill="transparent" />
+                {v ? <rect className={`is-open${on ? ' is-on' : ''}`} x={i * bw + 1} y={mid - 1 - ho} width={bw - 2} height={ho} rx="1" /> : null}
+                {series.closed[i] ? <rect className={`is-closed${on ? ' is-on' : ''}`} x={i * bw + 1} y={mid + 1} width={bw - 2} height={hc} rx="1" /> : null}
+              </g>
+            );
+          })}
+          <line x1="0" x2={W} y1={mid} y2={mid} className="cd-an__base" />
+        </svg>
+      </div>
+
+      {byCase.length ? (
+        <div className="cd-an__cases">
+          <div className="cd-k"><span className="cd-l cd-dim">OPEN BY CASE</span><span className="cd-l cd-dim">LATE</span></div>
+          {byCase.slice(0, 6).map((c) => (
+            <div key={c.id} className="cd-an__case">
+              <span className="cd-an__dot" style={{ background: c.color }} />
+              <span className="cd-l cd-an__name">{c.name.toUpperCase()}</span>
+              <span className="cd-an__track"><span style={{ width: `${(c.open / top) * 100}%` }} /></span>
+              <span className="cd-l cd-an__n">{c.open}</span>
+              <span className={`cd-l cd-an__n${c.late ? ' cd-late' : ' cd-dim'}`}>{c.late || '–'}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function Stat({ label, value, late }) {
+  return (
+    <div className="cd-an__stat">
+      <span className={`cd-an__num${late ? ' cd-late' : ''}`}>{value}</span>
+      <span className="cd-l cd-dim">{label}</span>
     </div>
   );
 }

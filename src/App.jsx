@@ -11,7 +11,8 @@ import { Menu, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { KEY_RAIL, useSetting, writeSetting } from './lib/settings.js';
 import { listProjects } from './lib/api';
 import { onRemoteChange, startLive, typingSomewhere } from './lib/live.js';
-import Dashboard from './views/Dashboard';
+/* The dashboard is the cloud: full screen, in place of the shell. */
+import Condense from './views/Condense';
 import NotesDrawer, { OPEN_NOTES } from './ui/NotesDrawer.jsx';
 import Streak from './ui/Streak.jsx';
 import Standby from './ui/Standby.jsx';
@@ -30,16 +31,13 @@ const loadCalendar = () => import('./views/Calendar');
 const loadSettings = () => import('./views/Settings');
 const loadPlan = () => import('./views/Plan');
 const loadStudyPlan = () => import('./views/StudyPlan');
-/* Now: the cloud, full screen and in place of the shell (views/Condense.jsx). */
-const loadCondense = () => import('./views/Condense');
-const Condense = lazy(loadCondense);
 const CaseFiles = lazy(loadCaseFiles);
 const Reporting = lazy(loadReporting);
 const Calendar = lazy(loadCalendar);
 const Settings = lazy(loadSettings);
 const Plan = lazy(loadPlan);
 const StudyPlan = lazy(loadStudyPlan);
-const PRELOAD = [loadCondense, loadCaseFiles,loadReporting, loadCalendar, loadStudyPlan, loadPlan, loadSettings];
+const PRELOAD = [loadCaseFiles, loadReporting, loadCalendar, loadStudyPlan, loadPlan, loadSettings];
 
 const CLOCK_MS = 30000;         // drives overdue arithmetic only; nothing renders seconds
 
@@ -238,17 +236,6 @@ export default function App() {
         <div className="empty__hint">{loadError}</div>
       </div>
     );
-  } else if (view === 'dashboard') {
-    body = (
-      <Dashboard
-        projects={projects}
-        now={now}
-        activeCaseId={activeCaseId}
-        onSelectCase={openCase}
-        onPickCase={setActiveCaseId}
-        onMutate={refresh}
-      />
-    );
   } else if (view === 'cases') {
     body = (
       <CaseFiles
@@ -279,14 +266,13 @@ export default function App() {
     body = <Settings projects={projects} now={now} />;
   }
 
-  /* Now takes the whole window: no sidebar, no streak, no glass behind it to
-     re-blur every frame while its points move. Esc or the wordmark leaves. */
-  if (view === 'condense' && loaded && !(loadError && projects.length === 0)) {
+  /* The dashboard is the cloud and takes the whole window: no sidebar, no
+     streak, no glass behind it to re-blur every frame while its points move.
+     The other screens are reached from it by pulling down on empty space. */
+  if (view === 'dashboard' && loaded && !(loadError && projects.length === 0)) {
     return (
       <>
-        <Suspense fallback={null}>
-          <Condense projects={projects} now={now} onMutate={refresh} onExit={() => go('dashboard')} onOpenCase={openCase} />
-        </Suspense>
+        <Condense projects={projects} now={now} onMutate={refresh} onGo={go} onOpenCase={openCase} />
         <Standby />
       </>
     );

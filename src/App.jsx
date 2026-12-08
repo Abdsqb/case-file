@@ -15,7 +15,6 @@ import { onRemoteChange, startLive, typingSomewhere } from './lib/live.js';
 import Condense from './views/Condense';
 import NotesDrawer, { OPEN_NOTES } from './ui/NotesDrawer.jsx';
 import Streak from './ui/Streak.jsx';
-import Standby from './ui/Standby.jsx';
 import TodayWindow from './ui/TodayWindow.jsx';
 import CornerWheel from './ui/CornerWheel.jsx';
 import Sidebar from './ui/Sidebar.jsx';
@@ -271,10 +270,7 @@ export default function App() {
      The other screens are reached from it by pulling down on empty space. */
   if (view === 'dashboard' && loaded && !(loadError && projects.length === 0)) {
     return (
-      <>
-        <Condense projects={projects} now={now} onMutate={refresh} onGo={go} onOpenCase={openCase} />
-        <Standby />
-      </>
+      <Condense projects={projects} now={now} onMutate={refresh} onGo={go} onOpenCase={openCase} />
     );
   }
 
@@ -353,13 +349,9 @@ export default function App() {
           entry, and `refresh` so ticking one off shows in its case too. */}
       <TodayWindow projects={projects} now={now} onChanged={refresh} />
 
-      {/* Last, and above everything: left alone for a minute the app goes soft
-          behind a clock. It covers the pad and its tab as well, which is the
-          point — standby is about the window, not about a screen. */}
       {/* A phone: the screens and the notes pad, fanned out of the held to-do button. */}
       <CornerWheel items={CORNER} current={view} onPick={(item) => (item.run ? item.run() : go(item.id))} />
 
-      <Standby />
       </div>
 
     </>

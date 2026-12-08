@@ -5,14 +5,13 @@
  * sea of slats (MicroSlats, WebGL2) or Glass Current's shards (AeroShards,
  * WebGPU). Each is loaded only when picked, kept mounted across screens, and
  * replays its own intro on a visit to the dashboard. Neither takes the
- * pointer; both are held still while standby or the full-window board is up.
+ * pointer; both are held still while the full-window board is up.
  *
  * The layer carries the Diffusion blur from Settings, and dims on screens
  * that are mostly content (data-dense, styles.css).
  */
 
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { STANDBY_EVENT } from './Standby.jsx';
 import { usePhoneWidth } from './island.js';
 import { backdropById, readColours } from './backdrops.js';
 import {
@@ -34,8 +33,7 @@ const MicroSlats = lazy(() => import('./MicroSlats.jsx'));
 const hex = (c) => `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 
 /* Anything that lays a blur over the whole window can hold the background
-   still while it is up — the board opened full window does. Its own event
-   rather than standby's, so standby waking underneath cannot restart it. */
+   still while it is up — the board opened full window does. */
 export const STREAK_HOLD_EVENT = 'casefile:streak-hold';
 
 /* Screens that are mostly content. The background stays, at a fraction of
@@ -66,7 +64,7 @@ export default function Streak({ view }) {
   /* Counts dashboard visits: each backdrop takes it as `replay` and plays
      its intro again on the context it already has. */
   const [visit, setVisit] = useState(0);
-  /* Standby or the full-window board is up: hold it still. */
+  /* The full-window board is up: hold it still. */
   const [resting, setResting] = useState(false);
 
   useEffect(() => {
@@ -75,23 +73,9 @@ export default function Streak({ view }) {
   }, [view]);
 
   useEffect(() => {
-    let asleep = false;
-    let held = false;
-    const sync = () => setResting(asleep || held);
-    const onStandby = (e) => {
-      const was = asleep;
-      asleep = Boolean(e.detail && e.detail.on);
-      /* Coming back from the idle screen is an arrival too. */
-      if (was && !asleep) setVisit((v) => v + 1);
-      sync();
-    };
-    const onHold = (e) => { held = Boolean(e.detail && e.detail.on); sync(); };
-    window.addEventListener(STANDBY_EVENT, onStandby);
+    const onHold = (e) => setResting(Boolean(e.detail && e.detail.on));
     window.addEventListener(STREAK_HOLD_EVENT, onHold);
-    return () => {
-      window.removeEventListener(STANDBY_EVENT, onStandby);
-      window.removeEventListener(STREAK_HOLD_EVENT, onHold);
-    };
+    return () => window.removeEventListener(STREAK_HOLD_EVENT, onHold);
   }, []);
 
   /* None: nothing behind the page at all — no layer, no context, no loop. */

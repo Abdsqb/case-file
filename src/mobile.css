@@ -128,7 +128,7 @@
      translucent; over a dark ground they read the same.
 
      What lies over a page that has stopped keeps its frost — one blur, over
-     a still image: the sign-in panel, the two sheets and standby's clock.
+     a still image: the sign-in panel and the two sheets.
      Without it they were clear glass, the page's text read straight through
      the list on top of it.
 
@@ -138,7 +138,7 @@
     --panel-blur: none;
     --panel: rgba(var(--panel-rgb), 0.9);
   }
-  html:not([data-mouse]) *:not(.signin__panel):not(.todo):not(.notes):not(.standby):not(.navwheel__band) {
+  html:not([data-mouse]) *:not(.signin__panel):not(.todo):not(.notes):not(.navwheel__band) {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
@@ -180,7 +180,7 @@
   .datepop__dow, .datepop__dowcell, .datepop__act, .month__dowcell,
   .enttag, .enttag--more, .duetag,
   .schedtip__state, .schedtip__row dt, .schedtip__sub,
-  .menu-pop__meta, .signin__label, .standby__hint,
+  .menu-pop__meta, .signin__label,
   .flow__sub, .flow__tag, .flow__meta, .flow__count, .flowfull__hint,
   .flow__runhead, .flow__run, .dash__uphead,
   .dash__readkicker, .dash__readagain,

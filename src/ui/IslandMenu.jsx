@@ -23,7 +23,7 @@
  * Menus open on a click (or Enter, Space, the arrow keys), not on hover: a row
  * of controls must not burst open as the pointer crosses it. Escape closes the
  * innermost one and returns focus to its control; a press anywhere else, the
- * window losing focus, another menu opening or standby closes it.
+ * window losing focus or another menu opening closes it.
  */
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -77,7 +77,7 @@ const sameLayout = (a, b) =>
 /**
  * The shape. Render it only while open; it plays its own fold on unmount.
  *   anchorRef   the control it grows out of
- *   onDismiss   a press elsewhere, blur, another island, standby
+ *   onDismiss   a press elsewhere, blur, another island
  *   onEscape    Escape while it is the innermost
  */
 export function IslandSurface({ anchorRef, align = 'start', onDismiss, onEscape, label, role, className,
@@ -174,7 +174,7 @@ export function IslandSurface({ anchorRef, align = 'start', onDismiss, onEscape,
     });
   }, [anchorRef]);
 
-  // Dismissal: Escape (innermost only), a press elsewhere, blur, another island, standby.
+  // Dismissal: Escape (innermost only), a press elsewhere, blur, another island.
   useEffect(() => {
     const token = {};
     stack.push(token);
@@ -199,12 +199,10 @@ export function IslandSurface({ anchorRef, align = 'start', onDismiss, onEscape,
       handlers.current.onDismiss?.();
     };
     const onBlur = () => handlers.current.onDismiss?.();
-    const onStandby = (e) => { if (e.detail?.on) handlers.current.onDismiss?.(); };
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('pointerdown', onDown, true);
     document.addEventListener(OPEN_EVENT, onOther);
     window.addEventListener('blur', onBlur);
-    window.addEventListener('casefile:standby', onStandby);
     return () => {
       const i = stack.indexOf(token);
       if (i !== -1) stack.splice(i, 1);
@@ -212,7 +210,6 @@ export function IslandSurface({ anchorRef, align = 'start', onDismiss, onEscape,
       document.removeEventListener('pointerdown', onDown, true);
       document.removeEventListener(OPEN_EVENT, onOther);
       window.removeEventListener('blur', onBlur);
-      window.removeEventListener('casefile:standby', onStandby);
     };
   }, [anchorRef, id]);
 

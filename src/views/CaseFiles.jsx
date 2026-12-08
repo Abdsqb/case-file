@@ -1,82 +1,43 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Check, CircleDot, Plus, RotateCcw, Sun, Trash2 } from 'lucide-react'
+/**
+ * CaseFiles — the case screen, and the app's real CRUD surface.
+ *
+ * Full screen, as every screen of points is (ui/Field.jsx):
+ *   - the frame draws the open case's structure in points: the case, its
+ *     sub-cases, their entries and the entries' subtasks, left to right, each
+ *     on a dotted rule with its name over it. Picking one in the frame picks
+ *     it in the list.
+ *   - the left column is the case's entries: log one, filter them, and pick
+ *     one to close it, date it, set its priority, put it on today's to-do,
+ *     give it subtasks, file it under another entry, or delete it.
+ *   - the right column is every case, grouped by folder, with what can be done
+ *     to the open one and how it stands.
+ *
+ * Writes go through src/lib/api.js and are followed by the parent's
+ * `onMutate()` refetch. Row-level writes are optimistic, but the optimism is
+ * always released — on success the overlay is dropped once the refetch has
+ * landed, on failure it is dropped immediately and the error surfaces. A failed
+ * write never leaves a lie on screen.
+ */
 
-import {
-  Card,
-  CardHead,
-  DatePopover,
-  EmptyState,
-  Field,
-  IconMenu,
-  Meter,
-  Pill,
-  PillSelect,
-} from '../ui/primitives.jsx'
-import { DotMatrix } from '../ui/charts.jsx'
-import CaseFlow from '../ui/CaseFlow.jsx'
-import { CaseTabsIsland, FolderIsland, SegmentIsland } from '../ui/CaseIslands.jsx'
-import FlowFullscreen from '../ui/FlowFullscreen.jsx'
-import { Rail, RailLine, RailProp, RailRing, RailSection, RailSeg, WithRail } from '../ui/Rail.jsx'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
 import { caseColor, FOLDERS_CHANGED } from '../ui/nav.js'
 import { buildGraph } from '../lib/graph.js'
 import api from '../lib/api.js'
 import { onRemoteChange } from '../lib/live.js'
-import { applyWalk, siblingWalk } from '../lib/reorder.js'
 import { toggleToday, useToday } from '../lib/today.js'
-import { usingMouse } from '../lib/pointer.js'
-import {
-  caseStats,
-  globalStats,
-  dailySeries,
-  dayDiff,
-  flattenEntries,
-  recommendations,
-  statusTone,
-  urgencyTone,
-} from '../lib/metrics.js'
+import { caseStats, dayDiff, globalStats, recommendations, statusTone, urgencyTone } from '../lib/metrics.js'
+import { roundLayout, useField, useLattice } from '../ui/Field.jsx'
+import { buzz } from '../ui/ScreenRuler.jsx'
 
-// The case bar's key for "no folder": the unfiled cases, shown as a group of their own.
+// The key for "no folder": the unfiled cases, shown as a group of their own.
 const LOOSE = '__unfiled'
 
-/* ============================================================================
-   CaseFiles — the case detail screen, and the app's real CRUD surface.
-
-   Everything above the entry list is instrumentation for the selected case;
-   everything in the entry list is a write. Writes go through src/lib/api.js and
-   are followed by the parent's `onMutate()` refetch. Row-level writes are
-   optimistic, but the optimism is always released — on success the overlay is
-   dropped once the refetch has landed, on failure it is dropped immediately and
-   the error surfaces. A failed write never leaves a lie on screen.
-============================================================================ */
-
-const PRIORITY_OPTIONS = [
-  { value: 'low', label: 'Low' },
-  { value: 'normal', label: 'Normal' },
-  { value: 'high', label: 'High' },
-]
-
-const FILTER_OPTIONS = [
-  { value: 'all', label: 'All' },
-  { value: 'open', label: 'Open' },
-  { value: 'overdue', label: 'Overdue' },
-  { value: 'done', label: 'Closed' },
-]
-
-const MATRIX_OPTIONS = [
-  { value: 14, label: '2 weeks' },
-  { value: 28, label: '4 weeks' },
-  { value: 56, label: '8 weeks' },
-]
-
-const SORTS = [
-  { value: 'due', label: 'Due date' },
-  { value: 'priority', label: 'Priority' },
-  { value: 'newest', label: 'Newest first' },
-]
-
+const PRIORITIES = ['low', 'normal', 'high']
 const PRIORITY_RANK = { high: 0, normal: 1, low: 2 }
-
-const DAY_ABBR = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const FILTERS = [['all', 'ALL'], ['open', 'OPEN'], ['overdue', 'LATE'], ['done', 'CLOSED']]
+const SORTS = [['due', 'BY DUE'], ['priority', 'BY PRIORITY'], ['newest', 'NEWEST']]
+const WEEKDAY = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
 
 function cx(...parts) {
   return parts.filter(Boolean).join(' ')
@@ -90,42 +51,32 @@ function toMs(value) {
   return Number.isFinite(parsed) ? parsed : null
 }
 
-function shortDate(ms) {
-  const t = toMs(ms)
-  if (t === null) return ''
-  const d = new Date(t)
-  if (Number.isNaN(d.getTime())) return ''
-  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+const upper = (s) => String(s || '').toUpperCase()
+const shortDate = (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+
+/* A date input's value, and back: local midnight, as the date picker gave. */
+function isoOf(ms) {
+  if (ms === null) return ''
+  const d = new Date(ms)
+  const two = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+}
+function fromIso(v) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || '')
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : null
 }
 
-/** the sentence under a title: how this entry stands relative to now. */
-function dueSentence(due, now, completed, inherited) {
-  if (completed) return 'closed'
-  const t = toMs(due)
-  if (t === null) return 'no due date'
-  const diff = dayDiff(t, now)
-  const prefix = inherited ? 'inherited · ' : ''
-  if (!Number.isFinite(diff)) return `${prefix}no due date`
-  if (diff < 0) return `${prefix}${Math.abs(diff)}d late`
-  if (diff === 0) return `${prefix}due today`
-  if (diff === 1) return `${prefix}due tomorrow`
-  return `${prefix}due in ${diff}d`
-}
-
-function sum(list) {
-  let total = 0
-  for (const v of list) total += Number.isFinite(v) ? v : 0
-  return total
-}
-
-/** direction of a series: the trailing window against the one before it. */
-function seriesDir(series, window = 7) {
-  const arr = Array.isArray(series) ? series : []
-  if (arr.length < 2) return 'up'
-  const w = Math.max(1, Math.min(window, Math.floor(arr.length / 2)))
-  const recent = sum(arr.slice(arr.length - w))
-  const prior = sum(arr.slice(arr.length - 2 * w, arr.length - w))
-  return recent >= prior ? 'up' : 'down'
+/* When, in a row's right-hand corner: "3D LATE", "TODAY", "FRI", "12 MAR". */
+function whenOf(due, now, completed) {
+  if (completed) return { text: 'CLOSED', tone: 'done' }
+  if (due === null) return { text: '—', tone: 'none' }
+  const d = dayDiff(due, now)
+  if (!Number.isFinite(d)) return { text: '—', tone: 'none' }
+  if (d < 0) return { text: `${-d}D LATE`, tone: 'late' }
+  if (d === 0) return { text: 'TODAY', tone: 'soon' }
+  if (d === 1) return { text: 'TOMORROW', tone: 'soon' }
+  if (d < 7) return { text: WEEKDAY[new Date(due).getDay()], tone: 'near' }
+  return { text: upper(shortDate(due)), tone: 'far' }
 }
 
 /**
@@ -136,7 +87,6 @@ function orderCases(projects) {
   const list = Array.isArray(projects) ? projects.filter(Boolean) : []
   const byParent = new Map()
   const ids = new Set()
-
   for (const p of list) ids.add(p.id)
   for (const p of list) {
     const key = p.parentId !== null && p.parentId !== undefined && ids.has(p.parentId) ? p.parentId : null
@@ -151,12 +101,10 @@ function orderCases(projects) {
       return String(a.id).localeCompare(String(b.id), undefined, { numeric: true })
     })
   }
-
   const seen = new Set()
   const out = []
   const walk = (key, depth) => {
-    const kids = byParent.get(key) || []
-    for (const p of kids) {
+    for (const p of byParent.get(key) || []) {
       if (seen.has(p.id)) continue
       seen.add(p.id)
       out.push({ project: p, depth })
@@ -181,516 +129,142 @@ function siblingIndex(ordered, id) {
   return { index: sibs.findIndex((o) => o.project.id === id), count: sibs.length }
 }
 
-function HeadRight({ children }) {
-  return <span className="row">{children}</span>
-}
+/* --------------------------------------------------------------------------
+   the frame: the case's structure, in points
+   -------------------------------------------------------------------------- */
 
-/* ------------------------------------------------------------------ *
- * Composer — one row that creates an entry. Local state, so typing
- * does not re-render the entry list underneath it.
- * ------------------------------------------------------------------ */
+const HEAD = 40
+const CW = 236   // a column, in layout px: a node and the name beside it
+const RH = 46    // a row
+const KNOT = { case: 12, subcase: 9, entry: 6, subtask: 4 }
+const TONE_A = { structure: 0.85, overdue: 0.95, urgent: 0.85, soon: 0.75, normal: 0.6, done: 0.2 }
 
-function Composer({ disabled, onCreate }) {
-  const [title, setTitle] = useState('')
-  const [priority, setPriority] = useState('normal')
-  const [due, setDue] = useState(null)
-  const [dateOpen, setDateOpen] = useState(false)
-  const dueRef = useRef(null)
-
-  const submit = async () => {
-    const text = title.trim()
-    if (!text || disabled) return
-    const ok = await onCreate({ title: text, priority, dueDate: due })
-    if (ok) {
-      setTitle('')
-      setDue(null)
+/* A tidy tree, left to right: leaves take the next row, a parent sits level
+   with the middle of its children, so no two lines ever cross. */
+function flowGeo(F, graph) {
+  const nodes = graph.nodes
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const kids = new Map()
+  const parentOf = new Map()
+  for (const l of graph.links) {
+    if (l.tier === 'mesh' || !byId.has(l.source) || !byId.has(l.target) || parentOf.has(l.target)) continue
+    if (!kids.has(l.source)) kids.set(l.source, [])
+    kids.get(l.source).push(l.target)
+    parentOf.set(l.target, l.source)
+  }
+  const pos = new Map()
+  const seen = new Set()
+  let row = 0
+  let maxD = 0
+  const place = (id, d) => {
+    if (seen.has(id)) return null
+    seen.add(id)
+    maxD = Math.max(maxD, d)
+    let a = Infinity
+    let b = -Infinity
+    for (const c of kids.get(id) || []) {
+      const y = place(c, d + 1)
+      if (y === null) continue
+      a = Math.min(a, y)
+      b = Math.max(b, y)
     }
+    const r = Number.isFinite(a) ? (a + b) / 2 : row++
+    pos.set(id, { d, r })
+    return r
   }
+  for (const n of nodes) if (!parentOf.has(n.id)) place(n.id, 0)
+  for (const n of nodes) if (!pos.has(n.id)) pos.set(n.id, { d: 0, r: row++ })
 
-  return (
-    <div className="composer">
-      <Field
-        className="composer__field"
-        value={title}
-        onChange={setTitle}
-        placeholder="Log an entry"
-        disabled={disabled}
-        aria-label="New entry title"
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            submit()
-          }
-        }}
-      />
-      <div className="composer__actions">
-        <Pill
-          ref={dueRef}
-          className="pill--micro"
-          disabled={disabled}
-          onClick={() => setDateOpen((v) => !v)}
-          aria-label={due === null ? 'Set a due date' : `Due ${shortDate(due)}. Change the due date`}
-        >
-          {due === null ? 'no date' : shortDate(due)}
-        </Pill>
-        {dateOpen ? (
-          <DatePopover
-            anchorRef={dueRef}
-            value={due}
-            onSelect={(iso, date) => setDue(date.getTime())}
-            onClear={() => setDue(null)}
-            onClose={() => setDateOpen(false)}
-          />
-        ) : null}
-        <PillSelect
-          className="pill--micro"
-          value={priority}
-          options={PRIORITY_OPTIONS}
-          onChange={setPriority}
-          label="Priority for the new entry"
-          align="end"
-        />
-        <Pill active onClick={submit} disabled={disabled || !title.trim()}>
-          <Plus size={13} strokeWidth={1.5} aria-hidden="true" />
-          Add
-        </Pill>
-      </div>
-    </div>
-  )
-}
-
-/* ------------------------------------------------------------------ *
- * SubComposer — the dashed row that adds one subtask.
- * ------------------------------------------------------------------ */
-
-function SubComposer({ disabled, onCreate, onCancel }) {
-  const [title, setTitle] = useState('')
-
-  const submit = async () => {
-    const text = title.trim()
-    if (!text || disabled) return
-    const ok = await onCreate(text)
-    if (ok) setTitle('')
+  const rows = Math.max(1, row)
+  const cols = maxD + 1
+  const A = { x0: F.x0 + 30, x1: F.x1 - 24, y0: F.y0 + HEAD + 34, y1: F.y1 - 26 }
+  const s = Math.min(1, (A.x1 - A.x0) / (cols * CW), (A.y1 - A.y0) / (rows * RH))
+  const ox = A.x0 + ((A.x1 - A.x0) - cols * CW * s) / 2
+  const oy = A.y0 + ((A.y1 - A.y0) - rows * RH * s) / 2
+  const at = (id) => {
+    const p = pos.get(id)
+    return [ox + p.d * CW * s, oy + (p.r + 0.5) * RH * s]
   }
+  const labelW = Math.max(40, CW * s - 30)
 
-  return (
-    <div className="composer composer--sub">
-      <Field
-        className="composer__field"
-        value={title}
-        onChange={setTitle}
-        placeholder="Add a subtask"
-        autoFocus
-        disabled={disabled}
-        aria-label="New subtask title"
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            submit()
-          } else if (e.key === 'Escape') {
-            e.preventDefault()
-            e.stopPropagation()
-            onCancel()
-          }
-        }}
-      />
-      <div className="composer__actions">
-        <Pill active onClick={submit} disabled={disabled || !title.trim()}>
-          Add
-        </Pill>
-        <Pill className="pill--ghost" onClick={onCancel}>
-          Cancel
-        </Pill>
-      </div>
-    </div>
-  )
-}
-
-/* ------------------------------------------------------------------ *
- * EntryRow — one line of the CRUD surface.
- * ------------------------------------------------------------------ */
-
-const isTouch = () =>
-  !usingMouse() && window.matchMedia('(hover: none) and (pointer: coarse)').matches
-
-function EntryRow({
-  entry,
-  now,
-  isSub = false,
-  inheritedDue = null,
-  disabled = false,
-  subCount = 0,
-  subsOpen = true,
-  from = null,
-  canDrag = false,
-  dragging = false,
-  accepts = false,
-  dragHint = null,
-  onToggleSubs,
-  onPatch,
-  onDelete,
-  onAddSub,
-  onDragStart,
-  onDragEnd,
-  onDropEntry,
-  /* Where this row can be filed instead, as menu items. Dragging is how it is
-     done with a mouse; a finger cannot drag a row, so on a touch screen the
-     same moves are offered from a ⋯ menu (shown only there, mobile.css). */
-  moveTargets = null,
-}) {
-  const [editing, setEditing] = useState(false)
-  /* The date, the priority and the actions stay folded until asked for: a
-     mouse asks by hovering (CSS alone), a finger by tapping the row. */
-  const [expanded, setExpanded] = useState(false)
-  const [over, setOver] = useState(false)
-  /* dragenter and dragleave fire again for every child the pointer crosses, so
-     a plain boolean flickers the highlight off the moment the cursor moves from
-     the row onto the title inside it. Counting enters against leaves is what
-     makes the state describe the row rather than whatever is under the cursor. */
-  const overDepth = useRef(0)
-  const [draft, setDraft] = useState(entry.title || '')
-  const [dateOpen, setDateOpen] = useState(false)
-  const [confirm, setConfirm] = useState(false)
-  const dueRef = useRef(null)
-  const inputRef = useRef(null)
-  const confirmRef = useRef(false)
-  confirmRef.current = confirm
-  const today = useToday()
-  const onToday = today.taskIds.includes(entry.id)
-
-  useEffect(() => {
-    if (!editing) setDraft(entry.title || '')
-  }, [entry.title, editing])
-
-  useEffect(() => {
-    if (!editing) return
-    const node = inputRef.current
-    if (!node) return
-    node.focus()
-    node.select()
-  }, [editing])
-
-  // an armed delete disarms itself, so a stray click never leaves a live trap
-  useEffect(() => {
-    if (!confirm) return undefined
-    const id = setTimeout(() => setConfirm(false), 5000)
-    return () => clearTimeout(id)
-  }, [confirm])
-
-  const ownDue = toMs(entry.dueDate)
-  const effectiveDue = ownDue === null ? toMs(inheritedDue) : ownDue
-  const inherited = ownDue === null && effectiveDue !== null
-  const completed = !!entry.completed
-  // Same convention as the case pins: the status square on a row and the pin on
-  // the diagram are the same fact, and must never disagree about it.
-  const tone = completed ? 'done' : urgencyTone(effectiveDue, now)
-  const statusMod = completed ? 'done' : tone === 'none' ? 'open' : tone
-
-  const commit = () => {
-    const next = draft.trim()
-    setEditing(false)
-    if (!next || next === entry.title) {
-      setDraft(entry.title || '')
-      return
+  const lines = []
+  const patches = []
+  const nodesOut = []
+  const marks = nodes.map((n) => {
+    const [x, y] = at(n.id)
+    const k = Math.max(3, KNOT[n.kind] * Math.max(0.6, s))
+    const a = TONE_A[n.tone] ?? 0.6
+    patches.push({ x0: x - k / 2, y0: y - k / 2, x1: x + k / 2, y1: y + k / 2, a, per: n.tone === 'done' ? 3 : 1.4, cap: 200, key: `k${n.id}` })
+    if (n.kind === 'case' || n.kind === 'subcase') nodesOut.push([x, y, `n${n.id}`])
+    const ch = kids.get(n.id) || []
+    if (ch.length) {
+      const ys = ch.map((c) => at(c)[1])
+      const cx0 = at(ch[0])[0]
+      const xm = cx0 - Math.min(22, CW * s * 0.14)
+      lines.push({ x0: x + k / 2 + 2, y0: y, x1: xm, y1: y, a: 0.42, gap: 2, key: `h${n.id}` })
+      const lo = Math.min(y, ...ys)
+      const hi = Math.max(y, ...ys)
+      if (hi - lo > 1) lines.push({ x0: xm, y0: lo, x1: xm, y1: hi, a: 0.34, gap: 2.2, key: `v${n.id}` })
+      for (const c of ch) {
+        const [cx, cy] = at(c)
+        const tier = byId.get(c).kind === 'subtask' ? 0.26 : 0.38
+        lines.push({ x0: xm, y0: cy, x1: cx - KNOT[byId.get(c).kind] * Math.max(0.6, s) / 2 - 3, y1: cy, a: tier, gap: tier < 0.3 ? 2.8 : 2.2, key: `b${c}` })
+      }
+    } else {
+      const len = Math.min(labelW, 7 * Math.min(32, n.label.length) + 8)
+      lines.push({ x0: x + k / 2 + 3, y0: y, x1: x + k / 2 + 3 + len, y1: y, a: n.tone === 'done' ? 0.14 : 0.24, gap: 2.6, key: `u${n.id}` })
     }
-    onPatch({ title: next })
-  }
-
-  const dueLabel = effectiveDue === null ? 'no date' : shortDate(effectiveDue)
-  const dueAria =
-    effectiveDue === null
-      ? 'No due date. Set one'
-      : inherited
-        ? `Due ${dueLabel}, inherited from the parent entry. Set an own due date`
-        : `Due ${dueLabel}. Change the due date`
-
-  /* Editing has to switch dragging off: a draggable ancestor swallows the
-     press-and-sweep that selects text, so the title field would become
-     impossible to select inside. */
-  const grabbable = canDrag && !editing && !disabled
-
-  const leaveDrop = () => { overDepth.current = 0; setOver(false) }
-
-  return (
-    <div
-      className={cx(
-        'entry',
-        'entry--case',
-        expanded && 'is-expanded',
-        completed && 'entry--done',
-        !completed && tone === 'overdue' && 'entry--overdue',
-        (confirm || dateOpen || editing) && 'is-open',
-        dragging && 'entry--dragging',
-        accepts && over && 'entry--drop'
-      )}
-      draggable={grabbable || undefined}
-      title={dragHint || undefined}
-      onDragStart={grabbable ? (e) => {
-        e.dataTransfer.effectAllowed = 'move'
-        /* Some browsers refuse to start a drag with no payload at all. */
-        try { e.dataTransfer.setData('text/plain', String(entry.id)) } catch { /* ignore */ }
-        if (onDragStart) onDragStart()
-      } : undefined}
-      onDragEnd={grabbable ? () => { leaveDrop(); if (onDragEnd) onDragEnd() } : undefined}
-      /* Always attached, and each one asks whether it should act. Hanging them
-         off `accepts` instead meant a row only became a drop target once React
-         had re-rendered from the dragstart — fine for a hand-held drag, which
-         has frames to spare, but it made the target depend on a render landing
-         between two events that can arrive back to back. */
-      onDragOver={(e) => {
-        if (!accepts) return
-        e.preventDefault()
-        e.dataTransfer.dropEffect = 'move'
-      }}
-      onClick={(e) => {
-        /* A tap on the row itself, not on a control in it, and not on a menu
-           of its that React bubbles here from a portal. */
-        if (!isTouch() || !e.currentTarget.contains(e.target)) return
-        if (e.target.closest('button, input, select, textarea, a, .entry__more')) return
-        setExpanded((v) => !v)
-      }}
-      onDragEnter={() => { if (accepts) { overDepth.current += 1; setOver(true) } }}
-      onDragLeave={() => {
-        if (!accepts) return
-        overDepth.current -= 1
-        if (overDepth.current <= 0) leaveDrop()
-      }}
-      onDrop={(e) => {
-        if (!accepts) return
-        e.preventDefault()
-        leaveDrop()
-        if (onDropEntry) onDropEntry()
-      }}
-    >
-      <span className={`entry__status entry__status--${statusMod}`} aria-hidden="true" />
-
-      <div className="entry__main">
-        {editing ? (
-          <input
-            ref={inputRef}
-            className="entry__title-input"
-            type="text"
-            value={draft}
-            autoComplete="off"
-            spellCheck="false"
-            aria-label="Entry title"
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={commit}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                commit()
-              } else if (e.key === 'Escape') {
-                e.preventDefault()
-                e.stopPropagation()
-                setDraft(entry.title || '')
-                setEditing(false)
-              }
-            }}
-          />
-        ) : (
-          <button
-            type="button"
-            className="entry__title"
-            onClick={() => {
-              // On a touch screen the first tap on a folded row opens it.
-              if (isTouch() && !expanded) { setExpanded(true); return }
-              setEditing(true)
-            }}
-            aria-label={`${entry.title || 'Untitled entry'} — edit title`}
-          >
-            {entry.title || 'Untitled entry'}
-          </button>
-        )}
-
-        <div className={cx('entry__meta', !completed && tone === 'overdue' && 'entry__meta--hot')}>
-          <span className={cx(inherited && 'dim')}>{dueSentence(effectiveDue, now, completed, inherited)}</span>
-          {from ? <span className="entry__case">{from}</span> : null}
-          {!completed && entry.priority === 'high' ? <span className="entry__case">high</span> : null}
-          {isSub ? <span className="entry__case">subtask</span> : null}
-          {onToday ? <span className="entry__case entry__case--today">today</span> : null}
-          {!isSub && subCount > 0 ? (
-            <button
-              type="button"
-              className="subtasks__toggle"
-              onClick={onToggleSubs}
-              aria-expanded={subsOpen}
-            >
-              {subsOpen ? 'hide' : 'show'} {subCount} {subCount === 1 ? 'subtask' : 'subtasks'}
-            </button>
-          ) : null}
-        </div>
-      </div>
-
-      <div className="entry__more">
-      <div className="entry__moreinner">
-      <div className="entry__cluster">
-        <Pill
-          ref={dueRef}
-          className={cx('pill--micro', inherited && 'dim')}
-          disabled={disabled}
-          onClick={() => setDateOpen((v) => !v)}
-          aria-label={dueAria}
-        >
-          {dueLabel}
-        </Pill>
-        {dateOpen ? (
-          <DatePopover
-            anchorRef={dueRef}
-            value={ownDue}
-            onSelect={(iso, date) => onPatch({ dueDate: date.getTime() })}
-            onClear={() => onPatch({ dueDate: null })}
-            onClose={() => setDateOpen(false)}
-          />
-        ) : null}
-        <PillSelect
-          className="pill--micro"
-          value={entry.priority || 'normal'}
-          options={PRIORITY_OPTIONS}
-          onChange={(p) => onPatch({ priority: p })}
-          label={`Priority for ${entry.title || 'this entry'}`}
-          align="end"
-          disabled={disabled}
-        />
-      </div>
-
-      <div className="entry__actions">
-        {!isSub ? (
-          <button type="button" className="entry__action" onClick={onAddSub} disabled={disabled} aria-label="Add a subtask">
-            <Plus size={13} strokeWidth={1.5} aria-hidden="true" />
-            <span className="entry__actlabel">Sub</span>
-          </button>
-        ) : null}
-
-        {/* Onto today's to-do (Shift+T), or off it. Lit while it is on; the
-            "today" tag in the meta line says the same while the actions are
-            folded away. */}
-        <button
-          type="button"
-          className={cx('entry__action', onToday && 'entry__action--today')}
-          onClick={() => toggleToday(entry.id)}
-          disabled={disabled}
-          aria-pressed={onToday}
-          aria-label="Today's to-do"
-          title={onToday ? "On today's to-do. Click to take it off" : "Add to today's to-do"}
-        >
-          <Sun size={13} strokeWidth={1.5} aria-hidden="true" />
-          <span className="entry__actlabel">Today</span>
-        </button>
-
-        <button
-          type="button"
-          className="entry__action"
-          onClick={() => onPatch({ completed: !completed })}
-          disabled={disabled}
-          aria-label={completed ? 'Reopen entry' : 'Close entry'}
-        >
-          {completed ? (
-            <>
-              <RotateCcw size={13} strokeWidth={1.5} aria-hidden="true" />
-              <span className="entry__actlabel">Reopen</span>
-            </>
-          ) : (
-            <>
-              <Check size={13} strokeWidth={1.5} aria-hidden="true" />
-              <span className="entry__actlabel">Close</span>
-            </>
-          )}
-        </button>
-
-        <button
-          type="button"
-          className={cx('entry__action', confirm && 'entry__action--danger')}
-          disabled={disabled}
-          aria-label={
-            confirm
-              ? `Confirm deleting ${entry.title || 'this entry'}`
-              : `Delete ${entry.title || 'this entry'}`
-          }
-          onKeyDown={(e) => {
-            if (e.key === 'Escape' && confirmRef.current) {
-              e.preventDefault()
-              e.stopPropagation()
-              setConfirm(false)
-            }
-          }}
-          onClick={() => {
-            if (confirmRef.current) {
-              setConfirm(false)
-              onDelete()
-            } else {
-              setConfirm(true)
-            }
-          }}
-        >
-          {confirm ? 'Confirm' : <Trash2 size={13} strokeWidth={1.5} aria-hidden="true" />}
-        </button>
-
-        {moveTargets && moveTargets.length ? (
-          <IconMenu
-            className="entry__move"
-            items={moveTargets}
-            label={`Move ${entry.title || 'this entry'}`}
-            align="end"
-          />
-        ) : null}
-      </div>
-      </div>
-      </div>
-    </div>
-  )
+    return { n, x, y, k }
+  })
+  return { marks, s, labelW, lines, nodes: nodesOut, patches }
 }
 
-/* ------------------------------------------------------------------ *
- * CaseFiles
- * ------------------------------------------------------------------ */
+/* --------------------------------------------------------------------------
+   the screen
+   -------------------------------------------------------------------------- */
 
-export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate }) {
+export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate, onGo }) {
   const list = useMemo(() => (Array.isArray(projects) ? projects.filter(Boolean) : []), [projects])
+  const nowMs = now instanceof Date ? now.getTime() : Number(now) || Date.now()
+
+  /* ---- folders ---- */
+  const [folders, setFolders] = useState([])
   const loadFolders = useCallback(async () => {
     try {
-      const list = await api.listCaseFolders()
-      setFolders(list)
+      const got = await api.listCaseFolders()
+      setFolders(got)
       // The sidebar groups its cases by these folders too: keep it in step.
-      window.dispatchEvent(new CustomEvent(FOLDERS_CHANGED, { detail: list }))
+      window.dispatchEvent(new CustomEvent(FOLDERS_CHANGED, { detail: got }))
     } catch {
-      // A folder list that will not load must not take the whole screen with
-      // it — the cases are the point, the grouping is a convenience.
+      // A folder list that will not load must not take the screen with it.
       setFolders([])
     }
   }, [])
-
   useEffect(() => { loadFolders() }, [loadFolders])
-  // A folder made, renamed or emptied on another device.
   useEffect(() => onRemoteChange(loadFolders), [loadFolders])
 
   const ordered = useMemo(() => orderCases(list), [list])
-
+  const roots = useMemo(() => ordered.filter(({ depth }) => depth === 0), [ordered])
   const activeId = useMemo(() => {
-    if (list.some((p) => p.id === activeCaseId)) return activeCaseId
-    return ordered.length ? ordered[0].project.id : null
-  }, [list, ordered, activeCaseId])
-
+    if (roots.some(({ project }) => project.id === activeCaseId)) return activeCaseId
+    const found = list.find((p) => p.id === activeCaseId)
+    if (found?.parentId != null && roots.some(({ project }) => project.id === found.parentId)) return found.parentId
+    return roots.length ? roots[0].project.id : null
+  }, [list, roots, activeCaseId])
   const activeCase = useMemo(() => list.find((p) => p.id === activeId) || null, [list, activeId])
 
-  /* ---- write plumbing -------------------------------------------- */
-
+  /* ---- write plumbing ---- */
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(0)
   const [patches, setPatches] = useState({})
   const [removed, setRemoved] = useState([])
   const alive = useRef(true)
   const timers = useRef([])
-
-  useEffect(
-    () => () => {
-      alive.current = false
-      for (const id of timers.current) clearTimeout(id)
-      timers.current = []
-    },
-    []
-  )
-
+  useEffect(() => () => {
+    alive.current = false
+    for (const id of timers.current) clearTimeout(id)
+    timers.current = []
+  }, [])
   const later = useCallback((fn) => {
     const id = setTimeout(() => {
       timers.current = timers.current.filter((t) => t !== id)
@@ -699,25 +273,20 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate 
     timers.current.push(id)
   }, [])
 
-  const write = useCallback(
-    async (fn) => {
-      setError(null)
-      setBusy((b) => b + 1)
-      try {
-        const result = await fn()
-        if (onMutate) await onMutate()
-        return { ok: true, result }
-      } catch (err) {
-        if (alive.current) {
-          setError(err && err.message ? err.message : 'the write failed.')
-        }
-        return { ok: false, error: err }
-      } finally {
-        if (alive.current) setBusy((b) => b - 1)
-      }
-    },
-    [onMutate]
-  )
+  const write = useCallback(async (fn) => {
+    setError(null)
+    setBusy((b) => b + 1)
+    try {
+      const result = await fn()
+      if (onMutate) await onMutate()
+      return { ok: true, result }
+    } catch (err) {
+      if (alive.current) setError(err && err.message ? err.message : 'the write failed.')
+      return { ok: false, error: err }
+    } finally {
+      if (alive.current) setBusy((b) => b - 1)
+    }
+  }, [onMutate])
 
   const dropPatch = useCallback((taskId) => {
     setPatches((prev) => {
@@ -728,165 +297,52 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate 
       return next
     })
   }, [])
-
-  /** optimistic entry patch; the overlay is always released. */
-  const patchTask = useCallback(
-    async (taskId, patch) => {
-      const key = String(taskId)
-      setPatches((prev) => ({ ...prev, [key]: { ...(prev[key] || {}), ...patch } }))
-      const res = await write(() => api.updateTask(taskId, patch))
-      if (res.ok) later(() => dropPatch(taskId))
-      else dropPatch(taskId)
-      return res.ok
-    },
-    [write, later, dropPatch]
-  )
-
+  const patchTask = useCallback(async (taskId, patch) => {
+    const key = String(taskId)
+    setPatches((prev) => ({ ...prev, [key]: { ...(prev[key] || {}), ...patch } }))
+    const res = await write(() => api.updateTask(taskId, patch))
+    if (res.ok) later(() => dropPatch(taskId))
+    else dropPatch(taskId)
+    return res.ok
+  }, [write, later, dropPatch])
   const dropRemoved = useCallback((taskId) => {
     setRemoved((prev) => (prev.includes(taskId) ? prev.filter((id) => id !== taskId) : prev))
   }, [])
+  const removeTask = useCallback(async (taskId) => {
+    setRemoved((prev) => (prev.includes(taskId) ? prev : [...prev, taskId]))
+    const res = await write(() => api.deleteTask(taskId))
+    if (res.ok) later(() => dropRemoved(taskId))
+    else dropRemoved(taskId)
+    return res.ok
+  }, [write, later, dropRemoved])
 
-  const removeTask = useCallback(
-    async (taskId) => {
-      setRemoved((prev) => (prev.includes(taskId) ? prev : [...prev, taskId]))
-      const res = await write(() => api.deleteTask(taskId))
-      if (res.ok) later(() => dropRemoved(taskId))
-      else dropRemoved(taskId)
-      return res.ok
-    },
-    [write, later, dropRemoved]
-  )
-
-  /* ---- view state ------------------------------------------------ */
-
+  /* ---- view state ---- */
   const [filter, setFilter] = useState('all')
   const [sort, setSort] = useState('due')
-  const [collapsed, setCollapsed] = useState([])
-  const [subComposer, setSubComposer] = useState(null)
-  const [caseForm, setCaseForm] = useState(null) // { mode:'new'|'sub'|'rename', id, value }
-  const [caseConfirm, setCaseConfirm] = useState(null)
-  /* The board, opened to the whole window by a click on it. The element
-     clicked is kept so the drawing can grow out of it and go back into it. */
-  const [boardFull, setBoardFull] = useState(false)
-  const boardFrom = useRef(null)
-  const [matrixDays, setMatrixDays] = useState(28)
-  // Which project's entries the list shows: the case itself, or one of its
-  // sub-cases. null means the case itself.
   const [subScope, setSubScope] = useState(null)
-
-  /* Case folders. A folder groups cases in the strip and nothing more — the
-     cases inside it stay standalone, each with its own screen, entries and
-     diagram. That is the whole difference from a sub-case, which is scoped
-     INSIDE its parent and rolls its entries up into it. */
-  const [folders, setFolders] = useState([])
-  /* The folder the bar is showing, when it is not simply the open case's own.
-     null means "follow the open case"; picking an empty folder, or one just
-     made, is the only time the two part company. */
-  const [viewFolder, setViewFolder] = useState(null)
-
-  /* Expanding a folder can push the case bar onto a second line, and the whole
-     page below it used to jump by exactly one row height. Nothing animates an
-     auto height, so the head's measured height is written onto a wrapper that
-     does have a transition — the layout still reflows instantly underneath, but
-     the wrapper takes ~300ms to hand the space over. */
-  const headRef = useRef(null)
-  const [headH, setHeadH] = useState(null)
-
-  useLayoutEffect(() => {
-    const el = headRef.current
-    if (!el || typeof ResizeObserver !== 'function') return undefined
-    const ro = new ResizeObserver(() => setHeadH(el.offsetHeight))
-    ro.observe(el)
-    setHeadH(el.offsetHeight)
-    return () => ro.disconnect()
-  }, [])
-
-  /* Switching case replays the arrival — the flanking cards fly back in from
-     their own side, the deck's title lifts — so a switch reads as the screen
-     being rebuilt for the new case rather than text quietly changing.
-
-     Deliberately NOT a remount. Keying the panels on the case is exactly what
-     used to tear the whole screen down and make it flicker, and it would also
-     throw the diagram's morph away — the ground is meant to flow from one
-     case's shape into the next, not pop. So the class goes onto the bento that
-     is already standing, and only the cards around the diagram replay.
-
-     Removing the class, reading offsetWidth and re-adding it is the part that
-     actually matters: without that forced reflow the browser coalesces the two
-     class changes into no change at all, and the animation never restarts. */
-  const bentoRef = useRef(null)
-  const lastCase = useRef(activeId)
-
-  /* The wheel anywhere over the entries card scrolls the entries and nothing
-     else. Over the list itself the browser scrolls it as usual, until the list
-     runs out; past that, and over the card's head and composer, the page would
-     take the wheel instead, so the list takes it here and the page is held
-     still. Anything inside that has already used the wheel (the sub-case strip
-     scrolling sideways) is left alone. A callback ref, because the card mounts
-     after the data does. */
-  const entriesWheel = useCallback((card) => {
-    if (!card) return undefined
-    const onWheel = (e) => {
-      if (e.defaultPrevented || e.ctrlKey) return
-      const list = card.querySelector('.entrylist')
-      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * list?.clientHeight : e.deltaY
-      if (list && dy) {
-        const room = dy < 0 ? list.scrollTop : list.scrollHeight - list.clientHeight - list.scrollTop
-        // Over the list with room to go: the browser's own scroll, eased as usual.
-        if (list.contains(e.target) && room > 0.5) return
-        if (room > 0.5) list.scrollBy({ top: dy, behavior: Math.abs(dy) >= 50 ? 'smooth' : 'instant' })
-      }
-      e.preventDefault()
-    }
-    card.addEventListener('wheel', onWheel, { passive: false })
-    return () => card.removeEventListener('wheel', onWheel)
-  }, [])
-
-  useLayoutEffect(() => {
-    if (lastCase.current === activeId) return undefined
-    lastCase.current = activeId
-
-    const el = bentoRef.current
-    if (!el) return undefined
-    // The first case can land after the data does, mid-build. Letting both run
-    // would start the cards, then restart them a frame later.
-    if (el.closest('.view.is-building')) return undefined
-
-    el.classList.remove('is-swapping')
-    void el.offsetWidth
-    el.classList.add('is-swapping')
-
-    /* Dropped once spent — the same fail-safe as every other gated animation
-       here. A class left on forever is how `both` fill strands content at
-       opacity 0 when an animation cannot run. */
-    const done = window.setTimeout(() => el.classList.remove('is-swapping'), 1000)
-    return () => window.clearTimeout(done)
-  }, [activeId])
-
-  const [folderForm, setFolderForm] = useState(null)     // {mode:'new'|'rename', id, value}
+  const [sel, setSel] = useState(null)              // the picked entry's id
+  const [hover, setHover] = useState(null)          // a node id in the frame
+  const [subComposer, setSubComposer] = useState(null)
+  const [caseForm, setCaseForm] = useState(null)    // { mode: 'new'|'sub'|'rename', id, value, folderId }
+  const [caseConfirm, setCaseConfirm] = useState(null)
+  const [folderForm, setFolderForm] = useState(null) // { mode: 'new'|'rename', id, value }
   const [folderConfirm, setFolderConfirm] = useState(null)
+  const [folderSel, setFolderSel] = useState(null)
+  const rowRefs = useRef(new Map())
 
-  // a case swap must not carry another case's row state with it
+  // A case swap must not carry another case's row state with it.
   useEffect(() => {
     setSubComposer(null)
-    setCollapsed([])
     setCaseConfirm(null)
     setSubScope(null)
+    setSel(null)
   }, [activeId])
 
-  /* ---- metrics --------------------------------------------------- */
-
-  /* Sub-cases of the open case, and the project the entry list is pointed at.
-     Entries belong to a project, so switching sub-case switches which project
-     you are reading and writing — it is a scope, not a filter. */
+  /* ---- what the list shows ---- */
   const subCases = useMemo(
-    () =>
-      list
-        .filter((p) => p && p.parentId === activeId)
-        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
-    [list, activeId]
+    () => list.filter((p) => p && p.parentId === activeId).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+    [list, activeId],
   )
-
   const entryProject = useMemo(() => {
     if (subScope !== null && subScope !== activeId) {
       const found = list.find((p) => p && p.id === subScope)
@@ -894,150 +350,149 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate 
     }
     return activeCase
   }, [list, subScope, activeId, activeCase])
-
-  /* The "All" slot is an aggregate, not just the parent's own entries: it lists
-     the case's entries plus every sub-case's, so nothing is hidden behind a tab
-     you did not think to open. A named sub-case slot shows only its own. */
+  /* "All" is the case's entries plus every sub-case's, so nothing is hidden
+     behind a sub-case you did not think to open. */
   const aggregating = subScope === null
   const entrySources = useMemo(
     () => (aggregating ? [activeCase, ...subCases].filter(Boolean) : [entryProject].filter(Boolean)),
-    [aggregating, activeCase, subCases, entryProject]
+    [aggregating, activeCase, subCases, entryProject],
   )
-
   const entryStats = useMemo(
     () => (aggregating ? globalStats(entrySources, now) : caseStats(entryProject, now)),
-    [aggregating, entrySources, entryProject, now]
+    [aggregating, entrySources, entryProject, now],
   )
-
   const scope = useMemo(() => (activeCase ? [activeCase] : []), [activeCase])
   const stats = useMemo(() => caseStats(activeCase, now), [activeCase, now])
-  const series = useMemo(() => dailySeries(scope, now, 30), [scope, now])
-  const matrixSeries = useMemo(() => dailySeries(scope, now, matrixDays), [scope, now, matrixDays])
-  const flat = useMemo(() => flattenEntries(scope), [scope])
-
   const tip = useMemo(() => {
     const tips = recommendations(scope, now)
     return tips.find((t) => t.meta === 'Analysis') || tips[0] || null
   }, [scope, now])
 
-  /* The graph, built from the WHOLE project list rather than from flat.
-     flat is scoped to the open case's own tasks, which was right for a diagram
-     that only ever drew pins — but a graph has to show this case's sub-cases
-     and their entries too, and those live in `list` as separate projects with
-     parentId set. buildGraph walks that; see lib/graph.js. */
-  const graph = useMemo(
-    /* focus mirrors what the entries list beside it is showing: with the filter
-       on "open only" the old diagram dropped closed pins, and the graph drops
-       closed nodes for the same reason — the two halves of this panel are the
-       same data and must not disagree. "done only" left the diagram whole, and
-       still does. */
-    () => buildGraph(list, { rootId: activeId, now, focus: filter === 'open' }),
-    [list, activeId, now, filter]
-  )
-
-  const matrixColumns = useMemo(() => {
-    const arr = matrixSeries.opened
-    const peak = arr.reduce((m, v) => (v > m ? v : m), 0)
-    return peak > 0 ? arr.map((v) => v / peak) : arr.map(() => 0)
-  }, [matrixSeries])
-
-  const matrixLabels = useMemo(() => {
-    const first = new Date(now)
-    if (Number.isNaN(first.getTime())) return DAY_ABBR
-    first.setHours(0, 0, 0, 0)
-    first.setDate(first.getDate() - (matrixDays - 1))
-    const out = []
-    for (let i = 0; i < 7; i += 1) out.push(DAY_ABBR[(first.getDay() + i) % 7])
-    return out
-  }, [now, matrixDays])
-
-  /* ---- the entry list -------------------------------------------- */
-
-  const overlay = useCallback(
-    (task) => {
-      const patch = patches[String(task.id)]
-      return patch ? { ...task, ...patch } : task
-    },
-    [patches]
-  )
-
-  const matches = useCallback(
-    (entry, due) => {
-      if (filter === 'all') return true
-      if (filter === 'done') return !!entry.completed
-      if (filter === 'open') return !entry.completed
-      return !entry.completed && statusTone(due, now) === 'overdue'
-    },
-    [filter, now]
-  )
+  const overlay = useCallback((task) => {
+    const patch = patches[String(task.id)]
+    return patch ? { ...task, ...patch } : task
+  }, [patches])
+  const matches = useCallback((entry, due) => {
+    if (filter === 'all') return true
+    if (filter === 'done') return !!entry.completed
+    if (filter === 'open') return !entry.completed
+    return !entry.completed && statusTone(due, now) === 'overdue'
+  }, [filter, now])
 
   const rows = useMemo(() => {
     const built = []
-
     for (const project of entrySources) {
-      const source = Array.isArray(project.tasks) ? project.tasks : []
-      // Only worth naming when the list is mixing projects together.
       const from = aggregating && project.id !== activeId ? project.name || 'Untitled' : null
-
-      for (const raw of source) {
+      for (const raw of Array.isArray(project.tasks) ? project.tasks : []) {
         if (!raw || removed.includes(raw.id)) continue
         const task = overlay(raw)
         const taskDue = toMs(task.dueDate)
-
         const subs = (Array.isArray(raw.subtasks) ? raw.subtasks : [])
           .filter((s) => s && !removed.includes(s.id))
           .map(overlay)
           .map((s) => ({ sub: s, due: toMs(s.dueDate) === null ? taskDue : toMs(s.dueDate) }))
-
         const keptSubs = subs.filter(({ sub, due }) => matches(sub, due))
         if (!matches(task, taskDue) && keptSubs.length === 0) continue
-
         built.push({ task, due: taskDue, subs: filter === 'all' ? subs : keptSubs, from })
       }
     }
-
     const rank = (r) => PRIORITY_RANK[r.task.priority] ?? 1
+    const made = (r) => toMs(r.task.createdAt) ?? 0
     built.sort((a, b) => {
-      if (sort === 'newest') {
-        return (toMs(b.task.createdAt) ?? 0) - (toMs(a.task.createdAt) ?? 0)
-      }
+      if (sort === 'newest') return made(b) - made(a)
       if (sort === 'priority') {
         const d = rank(a) - rank(b)
         if (d !== 0) return d
       }
-      const ad = a.due
-      const bd = b.due
-      if (ad === null && bd === null) return (toMs(a.task.createdAt) ?? 0) - (toMs(b.task.createdAt) ?? 0)
-      if (ad === null) return 1
-      if (bd === null) return -1
-      if (ad !== bd) return ad - bd
-      return (toMs(a.task.createdAt) ?? 0) - (toMs(b.task.createdAt) ?? 0)
+      if (a.due === null && b.due === null) return made(a) - made(b)
+      if (a.due === null) return 1
+      if (b.due === null) return -1
+      if (a.due !== b.due) return a.due - b.due
+      return made(a) - made(b)
     })
-
     return built
   }, [entrySources, aggregating, activeId, removed, overlay, matches, filter, sort])
 
-  /* ---- case writes ------------------------------------------------ */
+  /* Every row in the order shown, for ↑/↓. */
+  const flatIds = useMemo(() => rows.flatMap(({ task, subs }) => [task.id, ...subs.map(({ sub }) => sub.id)]), [rows])
 
-  /* A new case lands in the folder the bar is showing: making one while looking
-     at University and then having to file it there by hand is a step nobody
-     wants. */
-  const openNewCase = () => {
-    setCaseConfirm(null)
-    setCaseForm({ mode: 'new', id: null, value: '', folderId: shownFolder === LOOSE ? null : shownFolder })
+  /* ---- the points ---- */
+  const field = useField({ screen: 'cases', onGo })
+  const { F, L } = field
+  const graph = useMemo(
+    () => buildGraph(list, { rootId: activeId, now, focus: filter === 'open' }),
+    [list, activeId, now, filter],
+  )
+  const geo = useMemo(() => (activeCase ? flowGeo(F, graph) : null), [F.x0, F.y0, F.x1, F.y1, graph, activeCase]) // eslint-disable-line react-hooks/exhaustive-deps
+  const layout = useMemo(() => {
+    const head = { x0: F.x0, y0: F.y0 + HEAD, x1: F.x1, y1: F.y0 + HEAD, a: 0.32, gap: 2.6, key: 'head' }
+    return roundLayout({ frame: F, lines: [head, ...(geo?.lines || [])], nodes: geo?.nodes || [], patches: geo?.patches || [], glow: null })
+  }, [geo, F.x0, F.y0, F.x1, F.y1]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const litId = hover ?? (sel !== null ? `t:${sel}` : subScope !== null ? `p:${subScope}` : null)
+  const lit = geo?.marks.find((m) => m.n.id === litId)
+  /* The spotlight behind a hovered node: kept where it last was, so it fades out in place. */
+  const spot = useRef(null)
+  const hovered = hover !== null ? geo?.marks.find((m) => m.n.id === hover) : null
+  if (hovered) spot.current = { x: hovered.x - F.x0 + geo.labelW / 3, y: hovered.y - F.y0 }
+  const hi = lit ? roundLayout({ x0: lit.x - 12, y0: lit.y - 24, x1: lit.x + geo.labelW + 12, y1: lit.y + 22 }) : null
+  useLattice(field, layout, hi)
+
+  /* ---- picking ---- */
+  const pick = useCallback((id) => {
+    setSel((cur) => (cur === id ? null : id))
+    setSubComposer(null)
+  }, [])
+  const pickNode = (m) => {
+    buzz(4)
+    if (m.n.kind === 'case') { setSubScope(null); setSel(null); return }
+    if (m.n.kind === 'subcase') { setSubScope(Number(m.n.id.slice(2)) || m.n.id.slice(2)); setSel(null); return }
+    const raw = m.n.id.slice(2)
+    const id = flatIds.find((x) => String(x) === raw) ?? (Number(raw) || raw)
+    if (!flatIds.some((x) => String(x) === raw)) setFilter('all')
+    setSel(id)
+    setSubComposer(null)
+    requestAnimationFrame(() => rowRefs.current.get(String(id))?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
   }
 
+  /* ↑/↓ walk the list, Escape lets go. */
+  const keyRef = useRef(null)
+  keyRef.current = { flatIds, sel }
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.('input, textarea, select, [contenteditable]')) return
+      const { flatIds: ids, sel: cur } = keyRef.current
+      if (e.key === 'Escape' && cur !== null) { setSel(null); return }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      if (!ids.length) return
+      e.preventDefault()
+      const at = ids.findIndex((x) => x === cur)
+      const next = ids[at < 0 ? 0 : Math.max(0, Math.min(ids.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))]
+      setSel(next)
+      requestAnimationFrame(() => rowRefs.current.get(String(next))?.scrollIntoView({ block: 'nearest' }))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  /* ---- folders and the case list ---- */
+  const groups = useMemo(() => {
+    const out = folders.map((f) => ({ key: f.id, folder: f, items: roots.filter(({ project }) => (project.folderId ?? null) === f.id) }))
+    const loose = roots.filter(({ project }) => !project.folderId)
+    if (loose.length || !folders.length) out.push({ key: LOOSE, folder: null, items: loose })
+    return out
+  }, [folders, roots])
+
+  /* ---- case writes ---- */
   const submitCaseForm = async () => {
     if (!caseForm) return
     const name = caseForm.value.trim()
     if (!name) return
-
     if (caseForm.mode === 'rename') {
       const res = await write(() => api.renameProject(caseForm.id, name))
       if (res.ok) setCaseForm(null)
       return
     }
-
     const parentId = caseForm.mode === 'sub' ? caseForm.id : null
     const folderId = parentId === null ? caseForm.folderId || null : null
     const res = await write(async () => {
@@ -1050,58 +505,45 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate 
       if (folderId) await loadFolders()
       const created = res.result
       if (created && created.id !== undefined) {
-        // A new sub-case becomes the entry scope. A new top-level case becomes
-        // the open case. Promoting a sub-case to "open case" would strand it,
-        // since the top strip lists roots only.
         if (parentId !== null) setSubScope(created.id)
         else if (onSelectCase) onSelectCase(created.id)
       }
     }
   }
-
   const deleteCase = async () => {
     const id = caseConfirm
     if (id === null || id === undefined) return
-    const index = ordered.findIndex((o) => o.project.id === id)
-    const fallback = ordered.filter((o) => o.project.id !== id)[Math.max(0, index - 1)]
+    const index = roots.findIndex((o) => o.project.id === id)
+    const fallback = roots.filter((o) => o.project.id !== id)[Math.max(0, index - 1)]
     const res = await write(() => api.deleteProject(id))
     if (res.ok) {
       setCaseConfirm(null)
       if (id === subScope) setSubScope(null)
-      // Only re-point the open case if the open case is what went away.
       if (id === activeId && onSelectCase) onSelectCase(fallback ? fallback.project.id : null)
     }
   }
-
   const submitFolderForm = async () => {
     if (!folderForm) return
     const value = folderForm.value.trim()
     if (!value) return
-    const res = await write(() =>
-      folderForm.mode === 'rename'
-        ? api.renameCaseFolder(folderForm.id, value)
-        : api.createCaseFolder(value)
-    )
+    const res = await write(() => (folderForm.mode === 'rename' ? api.renameCaseFolder(folderForm.id, value) : api.createCaseFolder(value)))
     if (res.ok) {
       setFolderForm(null)
       await loadFolders()
-      // A folder you just made is the one you want to be looking at.
-      if (folderForm.mode === 'new' && res.result && res.result.id) setViewFolder(res.result.id)
+      if (folderForm.mode === 'new' && res.result && res.result.id) setFolderSel(res.result.id)
     }
   }
-
   const deleteFolder = async () => {
     const id = folderConfirm
     if (!id) return
     const res = await write(() => api.deleteCaseFolder(id))
     if (res.ok) {
       setFolderConfirm(null)
+      setFolderSel(null)
       await loadFolders()
-      // The cases were unfiled rather than deleted, so the list itself changed.
       if (onMutate) await onMutate()
     }
   }
-
   const fileCase = async (caseId, folderId) => {
     const res = await write(() => api.fileProject(caseId, folderId))
     if (res.ok) {
@@ -1110,849 +552,535 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate 
     }
   }
 
-  const moveCase = (id, direction) => {
-    write(() => api.moveProject(id, direction))
-  }
-
-  /**
-   * Commit a drag. The strip is shown in tree order (roots, each followed by its
-   * children) but the API can only swap a case with an adjacent SIBLING, so a
-   * raw strip index is not a valid destination on its own.
-   *
-   * So: simulate the move in strip order, read back what position that implies
-   * among the case's own siblings, and walk it there one swap at a time. A drop
-   * that does not change sibling order — dragging across another parent's
-   * children, say — resolves to zero steps and is simply a no-op rather than a
-   * write that would reparent something the user did not ask to reparent.
-   */
-  const reorderCase = (id, toIndex) => {
-    const walk = siblingWalk(ordered.map((o) => o.project), id, toIndex)
-    if (!walk) return
-    write(() => applyWalk(api.moveProject, id, walk))
-  }
-
-  const caseMenu = useMemo(() => {
-    if (!activeCase) return []
-    const { index, count } = siblingIndex(ordered, activeCase.id)
-    return [
-      {
-        key: 'rename',
-        label: 'Rename case',
-        onClick: () => {
-          setCaseConfirm(null)
-          setCaseForm({ mode: 'rename', id: activeCase.id, value: activeCase.name || '' })
-        },
-      },
-      {
-        key: 'up',
-        label: 'Move up',
-        disabled: index <= 0,
-        onClick: () => moveCase(activeCase.id, 'up'),
-      },
-      {
-        key: 'down',
-        label: 'Move down',
-        disabled: index === -1 || index >= count - 1,
-        onClick: () => moveCase(activeCase.id, 'down'),
-      },
-      {
-        key: 'sub',
-        label: 'Add sub-case',
-        onClick: () => {
-          setCaseConfirm(null)
-          setCaseForm({ mode: 'sub', id: activeCase.id, value: '' })
-        },
-      },
-      ...folders
-        .filter((f) => f.id !== (activeCase.folderId ?? null))
-        .map((f) => ({
-          key: `file-${f.id}`,
-          label: `Move to ${f.name}`,
-          onClick: () => fileCase(activeCase.id, f.id),
-        })),
-      ...(activeCase.folderId
-        ? [{
-            key: 'unfile',
-            label: 'Move out of folder',
-            onClick: () => fileCase(activeCase.id, null),
-          }]
-        : []),
-      {
-        key: 'delete',
-        label: 'Delete case',
-        danger: true,
-        onClick: () => {
-          setCaseForm(null)
-          setCaseConfirm(activeCase.id)
-        },
-      },
-    ]
-    // moveCase / write are stable enough for this menu; rebuilt on every data change
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeCase, ordered, write, folders])
-
-  /* The sub-case bar. Slot 0 is the case itself — it is the parent, not a
-     sub-case, so it is anchored: it cannot be dragged and nothing can be
-     dropped ahead of it. */
-  const subMenuFor = (project) => [
-    {
-      key: 'rename',
-      label: 'Rename sub-case',
-      onClick: () => {
-        setCaseConfirm(null)
-        setCaseForm({ mode: 'rename', id: project.id, value: project.name || '' })
-      },
-    },
-    {
-      key: 'delete',
-      label: 'Delete sub-case',
-      danger: true,
-      onClick: () => {
-        setCaseForm(null)
-        setCaseConfirm(project.id)
-      },
-    },
-  ]
-
-  const subItems = useMemo(
-    () => [
-      { value: activeId, label: 'All', fixed: true },
-      ...subCases.map((project) => ({
-        value: project.id,
-        label: project.name || 'Untitled',
-        menu: entryProject && entryProject.id === project.id ? subMenuFor(project) : undefined,
-      })),
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeId, activeCase, subCases, entryProject]
-  )
-
-  // Strip index 0 is the anchored parent, so sub-case n sits at index n + 1.
-  const reorderSub = (id, toIndex) => {
-    const walk = siblingWalk(subCases, id, toIndex - 1)
-    if (!walk) return
-    write(() => applyWalk(api.moveProject, id, walk))
-  }
-
-  /* The bar, as groups: each folder with its cases, and the unfiled ones. The
-     bar shows ONE group at a time — a switcher on the left picks the folder,
-     tabs for its cases follow — so it stays one line however many there are. */
-  const roots = useMemo(() => ordered.filter(({ depth }) => depth === 0), [ordered])
-
-  const chipFor = useCallback(
-    ({ project }) => ({
-      value: project.id,
-      label: project.name || 'Untitled',
-      menu: project.id === activeId ? caseMenu : undefined,
-    }),
-    [activeId, caseMenu]
-  )
-
-  const groups = useMemo(() => {
-    const out = folders.map((f) => ({
-      key: f.id,
-      folder: f,
-      items: roots.filter(({ project }) => (project.folderId ?? null) === f.id),
-    }))
-    const loose = roots.filter(({ project }) => !project.folderId)
-    return { folders: out, loose }
-  }, [folders, roots])
-
-  const activeFolderId = useMemo(() => {
-    const found = roots.find(({ project }) => project.id === activeId)
-    return found ? found.project.folderId ?? null : null
-  }, [roots, activeId])
-
-  /* The bar follows the open case. Whatever moves it — a tab, the drawing, the
-     next-case button, filing it into another folder — the folder shown is the
-     one it now sits in. */
-  useEffect(() => { setViewFolder(null) }, [activeId, activeFolderId])
-
-  const shownFolder = useMemo(() => {
-    const want = viewFolder ?? activeFolderId ?? LOOSE
-    // A folder deleted out from under the bar falls back to the open case's.
-    if (want !== LOOSE && !folders.some((f) => f.id === want)) return activeFolderId ?? LOOSE
-    return want
-  }, [viewFolder, activeFolderId, folders])
-
-  const shownGroup = useMemo(() => {
-    if (shownFolder === LOOSE) return { folder: null, items: groups.loose }
-    return groups.folders.find((g) => g.folder.id === shownFolder) || { folder: null, items: groups.loose }
-  }, [groups, shownFolder])
-
-  /* Where you were in each folder, so coming back to one reopens that case
-     rather than whichever happens to be first. */
-  const lastInFolder = useRef(new Map())
-  useEffect(() => {
-    if (activeId !== null && activeId !== undefined) lastInFolder.current.set(activeFolderId ?? LOOSE, activeId)
-  }, [activeId, activeFolderId])
-
-  const pickFolder = (key) => {
-    setViewFolder(key)
-    const items = key === LOOSE ? groups.loose : (groups.folders.find((g) => g.folder.id === key) || { items: [] }).items
-    if (!items.length) return
-    const last = lastInFolder.current.get(key)
-    const target = items.find(({ project }) => project.id === last) || items[0]
-    if (target.project.id !== activeId && onSelectCase) onSelectCase(target.project.id)
-  }
-
-  const folderMenu = useMemo(() => {
-    const out = groups.folders.map((g) => ({
-      key: g.folder.id,
-      label: g.folder.name,
-      meta: g.items.length,
-      on: shownFolder === g.folder.id,
-      onClick: () => pickFolder(g.folder.id),
-    }))
-    if (groups.loose.length || !groups.folders.length) {
-      out.push({
-        key: LOOSE,
-        label: groups.folders.length ? 'Unfiled' : 'All cases',
-        meta: groups.loose.length,
-        on: shownFolder === LOOSE,
-        onClick: () => pickFolder(LOOSE),
-      })
-    }
-    out.push({ sep: true, key: 'sep' })
-    out.push({
-      key: 'new',
-      label: 'New folder',
-      onClick: () => {
-        setFolderConfirm(null)
-        setFolderForm({ mode: 'new', id: null, value: '' })
-      },
-    })
-    const f = shownGroup.folder
-    if (f) {
-      out.push({
-        key: 'rename',
-        label: `Rename ${f.name}`,
-        onClick: () => {
-          setFolderConfirm(null)
-          setFolderForm({ mode: 'rename', id: f.id, value: f.name })
-        },
-      })
-      out.push({
-        key: 'delete',
-        label: 'Delete folder',
-        danger: true,
-        onClick: () => {
-          setFolderForm(null)
-          setFolderConfirm(f.id)
-        },
-      })
-    }
-    return out
-    // pickFolder is rebuilt every render; what it reads is all in these deps.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [groups, shownFolder, shownGroup, activeId, onSelectCase])
-
-  const shownName = shownGroup.folder ? shownGroup.folder.name : groups.folders.length ? 'Unfiled' : 'All cases'
-  const tabItems = useMemo(() => shownGroup.items.map(chipFor), [shownGroup, chipFor])
-
-  /* ---- entry writes ----------------------------------------------- */
-
+  /* ---- entry writes ---- */
   const createEntry = async ({ title, priority, dueDate }) => {
     if (!entryProject) return false
     const res = await write(() => api.createTask(entryProject.id, { title, priority, dueDate }))
     return res.ok
   }
-
-  /* Dragging one entry onto another files it under it.
-
-     Only the id being dragged is kept here, plus the parent it already has, so
-     a row can tell whether accepting the drop would actually change anything.
-     Nothing is done optimistically: nesting moves a row from one list into
-     another, and a guess at that which then had to be taken back would be worse
-     than the refetch, which is immediate anyway. */
-  const [drag, setDrag] = useState(null)   // { id, parentId }
-
-  const nestTask = useCallback(
-    async (childId, parentId) => {
-      setDrag(null)
-      if (!childId || !parentId || childId === parentId) return false
-      const res = await write(() => api.updateTask(childId, { parentTaskId: parentId }))
-      return res.ok
-    },
-    [write]
-  )
-
-  /* A subtask lifted back out to be an entry of its own — the touch menu's
-     counterpart to dragging it out onto the list. */
-  const liftTask = useCallback(
-    async (childId) => {
-      const res = await write(() => api.updateTask(childId, { parentTaskId: null }))
-      return res.ok
-    },
-    [write]
-  )
-
-  /* The touch menu's choices for a row: every other top-level entry in view
-     it could be filed under (an entry with subtasks of its own cannot become
-     one, so it is offered none), and for a subtask, lifting it out. */
-  const moveTargetsFor = (id, { isSub = false, parentId = null, hasSubs = false } = {}) => {
-    if (hasSubs) return null
-    const under = rows
-      .filter(({ task }) => task.id !== id && task.id !== parentId)
-      .slice(0, 15)
-      .map(({ task }) => ({
-        key: `under-${task.id}`,
-        label: `Under “${task.title || 'Untitled entry'}”`,
-        onClick: () => nestTask(id, task.id),
-      }))
-    const lift = isSub ? [{ key: 'lift', label: 'Make it its own entry', onClick: () => liftTask(id) }] : []
-    return [...lift, ...(lift.length && under.length ? [{ sep: true, key: 'sep' }] : []), ...under]
-  }
-
   const createSub = async (parentId, title) => {
     const res = await write(() => api.createSubtask(parentId, title))
-    if (res.ok) {
-      setCollapsed((prev) => prev.filter((id) => id !== parentId))
-      setSubComposer(null)
-    }
+    if (res.ok) setSubComposer(null)
     return res.ok
   }
+  const nestTask = async (childId, parentId) => {
+    if (!childId || !parentId || childId === parentId) return
+    await write(() => api.updateTask(childId, { parentTaskId: parentId }))
+  }
+  const liftTask = async (childId) => { await write(() => api.updateTask(childId, { parentTaskId: null })) }
+  /* Where a row can be filed instead: under any other top-level entry in view.
+     An entry holding subtasks cannot become one — that would be a third level. */
+  const fileTargetsFor = (id, parentId = null) => rows
+    .filter(({ task }) => task.id !== id && task.id !== parentId)
+    .slice(0, 30)
+    .map(({ task }) => ({ id: task.id, title: task.title || 'Untitled entry' }))
 
   const disabled = busy > 0
-  const pct = Math.round((stats.completion || 0) * 100)
-  const caseName = activeCase ? activeCase.name || 'Untitled case' : 'No case'
+  const today = useToday()
 
-  /* What the delete confirmation is actually about.
-     It used to print `caseName` — the OPEN case — while caseConfirm can hold a
-     sub-case id, so choosing "Delete sub-case" asked you to confirm deleting the
-     whole parent case instead. On a destructive, irreversible action, naming the
-     wrong target is the worst possible bug: cancel and you cannot delete the
-     sub-case at all, trust it and you delete something you were not shown. */
-  const confirmTarget = useMemo(() => {
-    if (caseConfirm === null || caseConfirm === undefined) return null
-    const found = ordered.find((o) => o.project.id === caseConfirm)
-    if (!found) return null
-    const entries = flattenEntries([found.project]).length
-    return {
-      name: found.project.name || 'Untitled case',
-      nested: found.depth > 0,
-      entries,
-      subs: ordered.filter((o) => o.project.parentId === found.project.id).length,
-    }
-  }, [caseConfirm, ordered])
-  const nextDueText =
-    stats.nextDue === null || stats.nextDue === undefined
-      ? 'nothing scheduled'
-      : `next due ${shortDate(stats.nextDue)}`
-
-  const sortMenu = SORTS.map((s) => ({
-    key: s.value,
-    label: s.label,
-    on: sort === s.value,   // the island marks the current order with its check
-    onClick: () => setSort(s.value),
-  }))
-
-  /* THE RAIL.
-     ======================================================================
-     Seven measurements of the open case used to take turns in a deck under
-     the drawing, one tab at a time. They sit down the right of the page now,
-     as Linear lays out a project: its properties, its progress and its
-     graphs, all on show at once, and the drawing gets the whole of its
-     column. */
-  const statusWord = stats.overdue
-    ? `${stats.overdue} overdue`
-    : stats.open
-      ? 'In progress'
-      : stats.total
-        ? 'Complete'
-        : 'Empty'
-
-  const rail = activeCase ? (
-    <Rail label={`Details of ${caseName}`}>
-      <RailSection title="Properties">
-        <RailProp label="Case" title={caseName}>
-          <span className="rail__dot" style={{ '--dot': caseColor(activeId) }} aria-hidden="true" />
-          <span className="truncate">{caseName}</span>
-        </RailProp>
-        <RailProp label="Status" tone={stats.overdue ? 'late' : !stats.open && stats.total ? 'done' : undefined}>
-          {statusWord}
-        </RailProp>
-        <RailProp label="Next due">
-          {stats.nextDue === null || stats.nextDue === undefined ? 'None' : shortDate(stats.nextDue)}
-        </RailProp>
-        <RailProp label="Due soon" tone={stats.dueSoon ? 'soon' : undefined}>{stats.dueSoon}</RailProp>
-        <RailProp label="Entries">{stats.total}</RailProp>
-        <RailProp label="Subtasks">{stats.subs}</RailProp>
-      </RailSection>
-
-      <RailSection title="Progress">
-        <div className="rail__progress">
-          <RailRing value={stats.completion} />
-          <div className="rail__progtext">
-            <span className="rail__big">{pct}%</span>
-            <span className="rail__sub">
-              {stats.done} of {stats.total} closed · {stats.open} open
-            </span>
-          </div>
-        </div>
-      </RailSection>
-
-      <RailSection title="Activity · 30 days">
-        <div className="rail__chart">
-          <span className="rail__chartlabel">Logged</span>
-          <RailLine data={series.opened} now={now} label={`Entries logged per day in ${caseName}, last 30 days`} />
-        </div>
-        <div className="rail__chart">
-          <span className="rail__chartlabel">Overdue</span>
-          <RailLine data={series.overdue} now={now} tone="late" label={`Entries overdue each day in ${caseName}, last 30 days`} />
-        </div>
-      </RailSection>
-
-      <RailSection
-        title="By weekday"
-        right={
-          <RailSeg
-            label="Weeks shown"
-            value={matrixDays}
-            onChange={setMatrixDays}
-            options={MATRIX_OPTIONS.map((o) => ({ value: o.value, label: `${o.value / 7}w` }))}
-          />
-        }
-      >
-        <DotMatrix
-          columns={matrixColumns}
-          rows={7}
-          labels={matrixLabels}
-          label={`Entries logged per day over the last ${matrixDays} days`}
-        />
-      </RailSection>
-
-      <RailSection title="Analysis">
-        {tip ? (
-          <>
-            <p className="rail__note">{tip.body}</p>
-            <div className="rail__meta">
-              <span>{tip.meta}</span>
-              {tip.note ? <span>{tip.note}</span> : null}
-            </div>
-          </>
-        ) : (
-          <p className="rail__note">Nothing to report yet. Log an entry and the read updates.</p>
-        )}
-      </RailSection>
-    </Rail>
-  ) : null
-
-  /* ---- render ------------------------------------------------------ */
-
-  return (
-    <WithRail rail={rail}>
-      {folderForm ? (
-        <div className="composer" style={{ margin: '0 0 12px' }}>
-          <Field
-            className="grow"
-            value={folderForm.value}
-            onChange={(v) => setFolderForm({ ...folderForm, value: v })}
-            placeholder={folderForm.mode === 'rename' ? 'New folder name' : 'Folder name, e.g. University'}
-            autoFocus
-            aria-label={folderForm.mode === 'rename' ? 'Rename folder' : 'New folder name'}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') { e.preventDefault(); submitFolderForm() }
-              if (e.key === 'Escape') { e.preventDefault(); setFolderForm(null) }
-            }}
-          />
-          <div className="composer__actions">
-            <Pill active onClick={submitFolderForm} disabled={disabled || !folderForm.value.trim()}>
-              {folderForm.mode === 'rename' ? 'Save' : 'Create'}
-            </Pill>
-            <Pill className="pill--ghost" onClick={() => setFolderForm(null)}>Cancel</Pill>
-          </div>
-        </div>
-      ) : null}
-
-      {folderConfirm ? (
-        <div className="composer" role="alert" style={{ margin: '0 0 12px' }}>
-          <span className="grow micro">
-            delete the folder "{(folders.find((f) => f.id === folderConfirm) || {}).name || ''}"?
-            its {ordered.filter((o) => o.project.folderId === folderConfirm).length} case(s) stay —
-            they just move out of it.
+  /* ------------------------------ the frame ------------------------------ */
+  const FW = F.x1 - F.x0
+  const showMeta = geo && geo.s * RH >= 34
+  const showName = geo && geo.s * RH >= 16
+  const frame = (
+    <div className={cx('fs-frame cf-frame', hovered && 'is-hovering')} style={{ left: F.x0, top: F.y0, width: FW, height: F.y1 - F.y0 }} data-ground="">
+      <div
+        className={cx('cf-spot', hovered && 'is-on')}
+        style={spot.current ? { background: `radial-gradient(circle at ${spot.current.x}px ${spot.current.y}px, rgba(5, 5, 6, 0) 0, rgba(5, 5, 6, 0) 90px, rgba(5, 5, 6, 0.3) 260px)` } : undefined}
+        aria-hidden="true"
+      />
+      <div className="fs-frame__head">
+        <span className="cd-l cd-bright st-head__t">{activeCase ? `${upper(activeCase.name || 'Untitled case')} · ${graph.nodes.length} ${graph.nodes.length === 1 ? 'STEP' : 'STEPS'}` : 'CASE FILES'}</span>
+        {activeCase ? (
+          <span className="cd-l cd-dim">
+            {graph.counts.overdue ? <span className="cd-late">{graph.counts.overdue} LATE</span> : 'NOTHING LATE'}
+            {filter === 'open' ? ' · OPEN ONLY' : ` · ${graph.counts.done} CLOSED`}
           </span>
-          <div className="composer__actions">
-            <Pill className="pill--danger" onClick={deleteFolder} disabled={disabled}>
-              <Trash2 size={13} strokeWidth={1.5} aria-hidden="true" />
-              Delete folder
-            </Pill>
-            <Pill className="pill--ghost" onClick={() => setFolderConfirm(null)}>Cancel</Pill>
-          </div>
-        </div>
-      ) : null}
-
-      <div className="headshift" style={headH == null ? undefined : { height: headH }}>
-      <div className="viewhead casebar" ref={headRef}>
-        <div className="casebar__left">
-          {/* Two islands, like the top nav: the folder folds to its name and
-              opens downward into the others; the cases fold to the open one
-              and open sideways into the rest. */}
-          <FolderIsland
-            items={folderMenu}
-            label={`Switch folder, ${shownName}, ${shownGroup.items.length} ${shownGroup.items.length === 1 ? 'case' : 'cases'}`}
-          />
-
-          {tabItems.length ? (
-            <CaseTabsIsland
-              items={tabItems}
-              value={activeId}
-              onChange={(id) => onSelectCase && onSelectCase(id)}
-              onReorder={reorderCase}
-              label={`Cases in ${shownName}`}
-            />
-          ) : (
-            <span className="micro dim casebar__empty">
-              {roots.length ? 'no cases in this folder yet' : 'no cases yet'}
-            </span>
-          )}
-        </div>
-        <div className="casebar__right">
+        ) : null}
+      </div>
+      {!activeCase ? (
+        <button type="button" className="cd-l cd-link st-start" onClick={() => setCaseForm({ mode: 'new', id: null, value: '', folderId: null })}>NEW CASE</button>
+      ) : geo.marks.map((m) => {
+        const on = m.n.id === litId
+        const name = on || showName
+        const late = m.n.tone === 'overdue'
+        const w = whenOf(m.n.dueDate ?? null, now, m.n.completed)
+        const meta = m.n.kind === 'case' ? 'CASE' : m.n.kind === 'subcase' ? 'SUB-CASE' : w.text === '—' ? 'NO DATE' : w.text
+        return (
           <button
+            key={m.n.id}
             type="button"
-            className={cx('casebar__icon', filter === 'open' && 'is-on')}
-            aria-pressed={filter === 'open'}
-            aria-label="Focus: show open entries only"
-            title={filter === 'open' ? 'Focus is on: open entries only' : 'Focus: show open entries only'}
-            onClick={() => setFilter(filter === 'open' ? 'all' : 'open')}
+            className={cx('cf-node', `is-${m.n.kind}`, `is-${m.n.tone}`, on && 'is-on', !name && 'is-quiet')}
+            style={{ left: m.x - F.x0 - m.k / 2 - 4, top: m.y - F.y0 - 22, width: geo.labelW + m.k + 14 }}
+            onClick={() => pickNode(m)}
+            onPointerEnter={(e) => { if (e.pointerType === 'mouse') setHover(m.n.id) }}
+            onPointerLeave={() => setHover(null)}
+            title={m.n.label}
+            aria-label={`${m.n.label}: ${meta.toLowerCase()}`}
           >
-            <CircleDot size={15} strokeWidth={1.6} aria-hidden="true" />
+            {name ? <span className="cf-node__t" style={{ paddingLeft: m.k + 8 }}>{m.n.label}</span> : null}
+            {name && (showMeta || on) ? <span className={cx('cd-l cf-node__m', late && 'cd-late')} style={{ paddingLeft: m.k + 8 }}>{meta}</span> : null}
           </button>
-          <span className="casebar__rule" aria-hidden="true" />
-          <Pill active onClick={openNewCase} className="casebar__new" aria-label="New case">
-            <Plus size={13} strokeWidth={1.8} aria-hidden="true" />
-            <span className="casebar__newlabel">New case</span>
-          </Pill>
-        </div>
+        )
+      })}
+    </div>
+  )
+
+  /* ------------------------------ the left column ------------------------------ */
+  const caseName = activeCase ? activeCase.name || 'Untitled case' : 'No case open'
+  const left = (
+    <>
+      <div className="cd-k cd-keys__head">
+        <span className="cd-l cd-bright">CASE FILES</span>
+        <span className={cx('cd-l', disabled ? 'cd-dim' : 'cd-dim')} aria-live="polite">{disabled ? 'SAVING…' : activeCase ? `${entryStats.total} LOGGED` : ''}</span>
       </div>
-      </div>
+      <h1 className="cd-brief__hi st-title">{caseName}</h1>
+      <p className="cd-l fs-sub">
+        {activeCase ? (
+          <>
+            <span className="cd-bright">{entryStats.open} OPEN</span>
+            {' · '}
+            <span className={entryStats.overdue ? 'cd-late' : undefined}>{entryStats.overdue} LATE</span>
+            {entryProject && entryProject.id !== activeId ? ` · IN ${upper(entryProject.name || 'sub-case')}` : ''}
+          </>
+        ) : 'MAKE A CASE AND ITS ENTRIES, DATES AND SHAPE SHOW HERE.'}
+      </p>
 
       {error ? (
-        <div className="composer" role="alert" style={{ margin: '0 0 12px', borderColor: 'var(--hot)' }}>
-          <span className="grow micro hot">{error}</span>
-          <div className="composer__actions">
-            <Pill className="pill--ghost" onClick={() => setError(null)}>
-              Dismiss
-            </Pill>
-          </div>
+        <div className="cd-k st-acts cf-error" role="alert">
+          <span className="cd-l cd-late">{upper(error)}</span>
+          <button type="button" className="cd-l st-quiet" onClick={() => setError(null)}>DISMISS</button>
         </div>
       ) : null}
 
-      {caseForm ? (
-        <div className="composer" style={{ margin: '0 0 12px' }}>
-          <Field
-            className="composer__field"
-            label={
-              caseForm.mode === 'rename'
-                ? 'Rename case'
-                : caseForm.mode === 'sub'
-                  ? `New sub-case under ${caseName}`
-                  : 'New case'
-            }
+      {activeCase ? (
+        <>
+          {subCases.length ? (
+            <div className="cf-scope">
+              {[{ id: null, name: 'All' }, ...subCases].map((p) => (
+                <button key={p.id ?? 'all'} type="button" className={cx('cd-l cd-toggle', (subScope ?? null) === p.id && 'is-on')} aria-pressed={(subScope ?? null) === p.id} onClick={() => { setSubScope(p.id); setSel(null) }}>
+                  {upper(p.name || 'Untitled')}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <Composer key={`${activeId}-${entryProject?.id}`} disabled={disabled} onCreate={createEntry} />
+          <div className="cf-filters">
+            <span className="cd-toggles">
+              {FILTERS.map(([v, label]) => (
+                <button key={v} type="button" className={cx('cd-l cd-toggle', filter === v && 'is-on')} aria-pressed={filter === v} onClick={() => setFilter(v)}>{label}</button>
+              ))}
+            </span>
+            <button type="button" className="cd-l st-quiet" title="Change the order" onClick={() => setSort((s) => SORTS[(SORTS.findIndex(([v]) => v === s) + 1) % SORTS.length][0])}>
+              {SORTS.find(([v]) => v === sort)[1]}
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      <div className="fs-scroll cf-list">
+        {activeCase && !rows.length ? (
+          <p className="fs-none">{filter === 'all' ? 'No entries in this case yet. Log the first one above.' : 'Nothing matches this filter.'}</p>
+        ) : null}
+        {rows.map(({ task, due, subs, from }) => (
+          <Fragment key={task.id}>
+            <EntryRow
+              entry={task}
+              now={now}
+              from={from}
+              subCount={subs.length}
+              sel={sel === task.id}
+              onSel={() => pick(task.id)}
+              onToday={today.taskIds.includes(task.id)}
+              disabled={disabled}
+              rowRef={(el) => { if (el) rowRefs.current.set(String(task.id), el); else rowRefs.current.delete(String(task.id)) }}
+              onPatch={(patch) => patchTask(task.id, patch)}
+              onDelete={() => { setSel(null); removeTask(task.id) }}
+              onAddSub={() => setSubComposer(task.id)}
+              fileTargets={subs.length ? null : fileTargetsFor(task.id)}
+              onFile={(to) => nestTask(task.id, to)}
+            />
+            {subs.map(({ sub }) => (
+              <EntryRow
+                key={sub.id}
+                entry={sub}
+                now={now}
+                isSub
+                inheritedDue={due}
+                sel={sel === sub.id}
+                onSel={() => pick(sub.id)}
+                onToday={today.taskIds.includes(sub.id)}
+                disabled={disabled}
+                rowRef={(el) => { if (el) rowRefs.current.set(String(sub.id), el); else rowRefs.current.delete(String(sub.id)) }}
+                onPatch={(patch) => patchTask(sub.id, patch)}
+                onDelete={() => { setSel(null); removeTask(sub.id) }}
+                fileTargets={fileTargetsFor(sub.id, task.id)}
+                onFile={(to) => nestTask(sub.id, to)}
+                onLift={() => liftTask(sub.id)}
+              />
+            ))}
+            {subComposer === task.id ? (
+              <SubComposer disabled={disabled} onCreate={(title) => createSub(task.id, title)} onCancel={() => setSubComposer(null)} />
+            ) : null}
+          </Fragment>
+        ))}
+        {L.portrait && right(true)}
+      </div>
+    </>
+  )
+
+  /* ------------------------------ the right column ------------------------------ */
+  function right(inline = false) {
+    const pct = Math.round((stats.completion || 0) * 100)
+    const { index, count } = activeCase ? siblingIndex(ordered, activeCase.id) : { index: -1, count: 0 }
+    const confirmTarget = caseConfirm === null ? null : ordered.find((o) => o.project.id === caseConfirm) || null
+    const scopeCase = subScope !== null ? subCases.find((p) => p.id === subScope) || null : null
+    const selFolder = folders.find((f) => f.id === folderSel) || null
+    const body = (
+      <>
+        {groups.map((g) => (
+          <div key={g.key} className="cf-group">
+            {g.folder || groups.length > 1 ? (
+              <button type="button" className={cx('cd-k fs-subhead cf-folder', g.folder && folderSel === g.folder.id && 'is-on')} onClick={() => { if (g.folder) setFolderSel((f) => (f === g.folder.id ? null : g.folder.id)); setFolderForm(null); setFolderConfirm(null) }} disabled={!g.folder}>
+                <span className="cd-l cd-bright">{upper(g.folder ? g.folder.name : 'Unfiled')}</span>
+                <span className="cd-l cd-dim">{g.items.length}</span>
+              </button>
+            ) : null}
+            {selFolder && g.folder?.id === selFolder.id ? (
+              <div className="cd-k st-acts">
+                <button type="button" className="cd-l st-quiet" onClick={() => { setFolderConfirm(null); setFolderForm({ mode: 'rename', id: selFolder.id, value: selFolder.name }) }}>RENAME</button>
+                <button type="button" className="cd-l st-quiet st-danger" onClick={() => { setFolderForm(null); setFolderConfirm(selFolder.id) }}>DELETE FOLDER</button>
+              </div>
+            ) : null}
+            {folderConfirm && g.folder?.id === folderConfirm ? (
+              <div className="st-confirm" role="alert">
+                <p className="cd-brief__line">Delete the folder {g.folder.name}? Its {g.items.length} {g.items.length === 1 ? 'case stays' : 'cases stay'}, out of any folder.</p>
+                <div className="cd-k st-acts">
+                  <button type="button" className="cd-l cd-late st-quiet" onClick={deleteFolder} disabled={disabled}>DELETE FOLDER</button>
+                  <button type="button" className="cd-l cd-link" onClick={() => setFolderConfirm(null)}>KEEP</button>
+                </div>
+              </div>
+            ) : null}
+            <div className="fs-list">
+              {g.items.length ? g.items.map(({ project }) => {
+                const on = project.id === activeId
+                const open = caseStats(project, now).open
+                return (
+                  <button key={project.id} type="button" className={cx('cd-k fs-pick', on && 'is-on')} aria-pressed={on} onClick={() => { if (!on && onSelectCase) { onSelectCase(project.id); buzz(4) } }}>
+                    <span className="cd-an__dot" style={{ background: caseColor(project.id) }} />
+                    <span className="cd-l fs-pick__name">{upper(project.name || 'Untitled')}</span>
+                    <span className="cd-l cd-an__n">{open}</span>
+                  </button>
+                )
+              }) : <p className="fs-none">No cases here yet.</p>}
+            </div>
+          </div>
+        ))}
+
+        <div className="cd-k st-acts">
+          <button type="button" className="cd-l cd-link" onClick={() => { setCaseConfirm(null); setCaseForm({ mode: 'new', id: null, value: '', folderId: folderSel || (activeCase?.folderId ?? null) }) }}>NEW CASE</button>
+          <button type="button" className="cd-l st-quiet" onClick={() => { setFolderConfirm(null); setFolderForm({ mode: 'new', id: null, value: '' }) }}>NEW FOLDER</button>
+        </div>
+        {folderForm ? (
+          <NameForm
+            tag={folderForm.mode === 'rename' ? 'RENAME' : 'FOLDER'}
+            value={folderForm.value}
+            placeholder={folderForm.mode === 'rename' ? 'folder name' : 'e.g. University'}
+            yes={folderForm.mode === 'rename' ? 'SAVE' : 'CREATE'}
+            disabled={disabled}
+            onChange={(v) => setFolderForm((f) => (f ? { ...f, value: v } : f))}
+            onSubmit={submitFolderForm}
+            onCancel={() => setFolderForm(null)}
+          />
+        ) : null}
+        {caseForm ? (
+          <NameForm
+            tag={caseForm.mode === 'rename' ? 'RENAME' : caseForm.mode === 'sub' ? 'SUB-CASE' : 'CASE'}
             value={caseForm.value}
+            placeholder="case name"
+            yes={caseForm.mode === 'rename' ? 'SAVE' : 'CREATE'}
+            disabled={disabled}
             onChange={(v) => setCaseForm((f) => (f ? { ...f, value: v } : f))}
-            placeholder="Case name"
-            autoFocus
+            onSubmit={submitCaseForm}
+            onCancel={() => setCaseForm(null)}
+          />
+        ) : null}
+
+        {activeCase ? (
+          <>
+            <div className="cd-k fs-subhead">
+              <span className="cd-l cd-bright">THIS CASE</span>
+              <span className={cx('cd-l', stats.overdue ? 'cd-late' : 'cd-dim')}>{stats.overdue ? `${stats.overdue} LATE` : stats.open ? 'IN PROGRESS' : stats.total ? 'COMPLETE' : 'EMPTY'}</span>
+            </div>
+            <div className="cd-k st-acts">
+              <button type="button" className="cd-l st-quiet" onClick={() => { setCaseConfirm(null); setCaseForm({ mode: 'rename', id: activeCase.id, value: activeCase.name || '' }) }}>RENAME</button>
+              <button type="button" className="cd-l st-quiet" onClick={() => { setCaseConfirm(null); setCaseForm({ mode: 'sub', id: activeCase.id, value: '' }) }}>+ SUB-CASE</button>
+              <button type="button" className="cd-l st-quiet" disabled={index <= 0} onClick={() => write(() => api.moveProject(activeCase.id, 'up'))} aria-label="Move case up">↑</button>
+              <button type="button" className="cd-l st-quiet" disabled={index === -1 || index >= count - 1} onClick={() => write(() => api.moveProject(activeCase.id, 'down'))} aria-label="Move case down">↓</button>
+              <button type="button" className="cd-l st-quiet st-danger" onClick={() => { setCaseForm(null); setCaseConfirm(activeCase.id) }}>DELETE</button>
+            </div>
+            {folders.length ? (
+              <div className="cd-k st-acts">
+                <select
+                  className="cd-l st-sel st-sel--add"
+                  value=""
+                  aria-label="Move the case to a folder"
+                  onChange={(e) => { const v = e.target.value; if (v) fileCase(activeCase.id, v === LOOSE ? null : folders.find((f) => String(f.id) === v)?.id ?? v) }}
+                >
+                  <option value="">{activeCase.folderId ? `IN ${upper(folders.find((f) => f.id === activeCase.folderId)?.name)} · MOVE TO…` : 'MOVE TO A FOLDER…'}</option>
+                  {folders.filter((f) => f.id !== (activeCase.folderId ?? null)).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                  {activeCase.folderId ? <option value={LOOSE}>Out of its folder</option> : null}
+                </select>
+              </div>
+            ) : null}
+            {scopeCase ? (
+              <div className="cd-k st-acts">
+                <span className="cd-l cd-dim">{upper(scopeCase.name || 'sub-case')}</span>
+                <button type="button" className="cd-l st-quiet" onClick={() => { setCaseConfirm(null); setCaseForm({ mode: 'rename', id: scopeCase.id, value: scopeCase.name || '' }) }}>RENAME</button>
+                <button type="button" className="cd-l st-quiet st-danger" onClick={() => { setCaseForm(null); setCaseConfirm(scopeCase.id) }}>DELETE</button>
+              </div>
+            ) : null}
+            {confirmTarget ? (
+              <div className="st-confirm" role="alert">
+                <p className="cd-brief__line">
+                  Delete {confirmTarget.depth > 0 ? 'the sub-case' : 'the case'} {confirmTarget.project.name || 'Untitled case'}
+                  {(() => {
+                    const subs = ordered.filter((o) => o.project.parentId === confirmTarget.project.id).length
+                    const n = (confirmTarget.project.tasks || []).reduce((k, t) => k + 1 + (t.subtasks || []).length, 0)
+                    return `${subs ? `, its ${subs} sub-case${subs === 1 ? '' : 's'}` : ''}${n ? ` and ${n} ${n === 1 ? 'entry' : 'entries'}` : ''}`
+                  })()}? This cannot be undone.
+                </p>
+                <div className="cd-k st-acts">
+                  <button type="button" className="cd-l cd-late st-quiet" onClick={deleteCase} disabled={disabled}>DELETE</button>
+                  <button type="button" className="cd-l cd-link" onClick={() => setCaseConfirm(null)}>KEEP</button>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="cd-an__meter fs-meter" role="img" aria-label={`${stats.done} of ${stats.total} closed`}><span style={{ width: `${pct}%` }} /></div>
+            <div className="cd-k"><span className="cd-l cd-dim">CLOSED</span><span className="cd-l">{stats.done} / {stats.total} · {pct}%</span></div>
+            <div className="cd-k"><span className="cd-l cd-dim">NEXT DUE</span><span className="cd-l">{stats.nextDue == null ? 'NONE' : upper(shortDate(stats.nextDue))}</span></div>
+            <div className="cd-k"><span className="cd-l cd-dim">DUE SOON</span><span className={cx('cd-l', stats.dueSoon && 'cd-bright')}>{stats.dueSoon}</span></div>
+            <div className="cd-k"><span className="cd-l cd-dim">SUBTASKS</span><span className="cd-l">{stats.subs}</span></div>
+            {tip ? <p className="cd-brief__line cf-tip">{tip.body}</p> : null}
+          </>
+        ) : null}
+      </>
+    )
+    if (inline) return <div className="fs-portrait-right">{body}</div>
+    return (
+      <>
+        <div className="cd-k cd-keys__head"><span className="cd-l cd-bright">CASES</span><span className="cd-l cd-dim">{roots.length}</span></div>
+        <div className="fs-scroll">{body}</div>
+      </>
+    )
+  }
+
+  return (
+    <div className={`cd cf ${field.cls}`} {...field.rootProps}>
+      {field.chrome}
+      {frame}
+      <section className="cd-ui cd-side fs-col" style={L.left} aria-label={`Entries in ${caseName}`}>{left}</section>
+      {L.right ? <section className="cd-ui cd-side fs-col" style={L.right} aria-label="Cases">{right()}</section> : null}
+    </div>
+  )
+}
+
+/* --------------------------------------------------------------------------
+   the pieces
+   -------------------------------------------------------------------------- */
+
+/* Logs an entry. Local state, so typing does not re-render the list. The date
+   and the priority show once there is something to give them to. */
+function Composer({ disabled, onCreate }) {
+  const [title, setTitle] = useState('')
+  const [priority, setPriority] = useState('normal')
+  const [due, setDue] = useState(null)
+  const submit = async () => {
+    const text = title.trim()
+    if (!text || disabled) return
+    const ok = await onCreate({ title: text, priority, dueDate: due })
+    if (ok) { setTitle(''); setDue(null); setPriority('normal') }
+  }
+  return (
+    <form className="cd-write cf-write" onSubmit={(e) => { e.preventDefault(); submit() }}>
+      <label className="cd-write__field is-small">
+        <span className="cd-l cd-write__tag">LOG</span>
+        <input
+          className="cd-input"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="an entry"
+          aria-label="New entry title"
+          autoComplete="off"
+          enterKeyHint="done"
+        />
+      </label>
+      {title.trim() ? (
+        <div className="cf-opts">
+          <label className="cf-opt">
+            <span className="cd-l cd-dim">DUE</span>
+            <input type="date" className="cd-l cf-date" value={isoOf(due)} onChange={(e) => setDue(fromIso(e.target.value))} aria-label="Due date for the new entry" />
+          </label>
+          <span className="cd-toggles">
+            {PRIORITIES.map((p) => (
+              <button key={p} type="button" className={cx('cd-l cd-toggle', priority === p && 'is-on')} aria-pressed={priority === p} onClick={() => setPriority(p)}>{upper(p)}</button>
+            ))}
+          </span>
+        </div>
+      ) : null}
+    </form>
+  )
+}
+
+function SubComposer({ disabled, onCreate, onCancel }) {
+  const [title, setTitle] = useState('')
+  const submit = async () => {
+    const text = title.trim()
+    if (!text || disabled) return
+    if (await onCreate(text)) setTitle('')
+  }
+  return (
+    <form className="cd-write cf-write is-sub" onSubmit={(e) => { e.preventDefault(); submit() }}>
+      <label className="cd-write__field is-small">
+        <span className="cd-l cd-write__tag">SUB</span>
+        <input
+          className="cd-input"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="a subtask"
+          aria-label="New subtask title"
+          autoFocus
+          autoComplete="off"
+          onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel() } }}
+        />
+      </label>
+    </form>
+  )
+}
+
+function NameForm({ tag, value, placeholder, yes, disabled, onChange, onSubmit, onCancel }) {
+  return (
+    <form className="cd-write cf-write" onSubmit={(e) => { e.preventDefault(); onSubmit() }}>
+      <label className="cd-write__field is-small">
+        <span className="cd-l cd-write__tag">{tag}</span>
+        <input
+          className="cd-input"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+          autoFocus
+          autoComplete="off"
+          onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel() } }}
+        />
+      </label>
+      <div className="cd-k st-acts">
+        <button type="submit" className="cd-l cd-link" disabled={disabled || !value.trim()}>{yes}</button>
+        <button type="button" className="cd-l st-quiet" onClick={onCancel}>CANCEL</button>
+      </div>
+    </form>
+  )
+}
+
+/* One entry: a dot, its title, how it stands and when. Picked, it opens into
+   everything that can be done to it. */
+function EntryRow({ entry, now, isSub = false, inheritedDue = null, from = null, subCount = 0, sel, onSel, onToday, disabled, rowRef, onPatch, onDelete, onAddSub, fileTargets, onFile, onLift }) {
+  const [draft, setDraft] = useState(entry.title || '')
+  const [arm, setArm] = useState(false)
+  useEffect(() => { setDraft(entry.title || '') }, [entry.title, sel])
+  useEffect(() => {
+    if (!arm) return undefined
+    const id = setTimeout(() => setArm(false), 5000)
+    return () => clearTimeout(id)
+  }, [arm])
+  useEffect(() => { if (!sel) setArm(false) }, [sel])
+
+  const ownDue = toMs(entry.dueDate)
+  const due = ownDue === null ? toMs(inheritedDue) : ownDue
+  const done = !!entry.completed
+  const tone = done ? 'done' : urgencyTone(due, now)
+  const w = whenOf(due, now, done)
+  const meta = [
+    isSub ? 'SUBTASK' : null,
+    from ? upper(from) : null,
+    !done && entry.priority === 'high' ? 'HIGH' : !done && entry.priority === 'low' ? 'LOW' : null,
+    onToday ? 'TODAY' : null,
+    ownDue === null && due !== null ? 'DATE FROM ITS ENTRY' : null,
+    !isSub && subCount ? `${subCount} ${subCount === 1 ? 'SUBTASK' : 'SUBTASKS'}` : null,
+  ].filter(Boolean).join(' · ')
+
+  const commit = () => {
+    const next = draft.trim()
+    if (!next || next === entry.title) { setDraft(entry.title || ''); return }
+    onPatch({ title: next })
+  }
+
+  return (
+    <div className={cx('cf-row', isSub && 'is-sub', sel && 'is-on', done && 'is-done')} ref={rowRef}>
+      <button type="button" className="cf-row__hit" onClick={onSel} aria-expanded={sel}>
+        <span className={cx('cf-dot', `is-${tone}`)} />
+        <span className="fs-row__t">
+          <span className="fs-row__title">{entry.title || 'Untitled entry'}</span>
+          {meta ? <span className="cd-l fs-row__meta">{meta}</span> : null}
+        </span>
+        <span className={cx('cd-l cf-when', w.tone === 'late' && 'cd-late', w.tone === 'soon' && 'cd-bright')}>{w.text}</span>
+      </button>
+      {sel ? (
+        <div className="cf-acts">
+          <input
+            className="st-in"
+            value={draft}
+            aria-label="Entry title"
+            autoComplete="off"
+            spellCheck="false"
+            disabled={disabled}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                submitCaseForm()
-              } else if (e.key === 'Escape') {
-                e.preventDefault()
-                e.stopPropagation()
-                setCaseForm(null)
-              }
+              if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() }
+              else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setDraft(entry.title || ''); requestAnimationFrame(() => e.target.blur()) }
             }}
           />
-          <div className="composer__actions">
-            <Pill active onClick={submitCaseForm} disabled={disabled || !caseForm.value.trim()}>
-              {caseForm.mode === 'rename' ? 'Save' : 'Create'}
-            </Pill>
-            <Pill className="pill--ghost" onClick={() => setCaseForm(null)}>
-              Cancel
-            </Pill>
+          <div className="cf-acts__row">
+            <button type="button" className="cd-l cd-link" disabled={disabled} onClick={() => onPatch({ completed: !done })}>{done ? 'REOPEN' : 'CLOSE'}</button>
+            <button type="button" className={cx('cd-l st-quiet', onToday && 'is-lit')} aria-pressed={onToday} disabled={disabled} onClick={() => toggleToday(entry.id)}>{onToday ? 'ON TODAY' : 'TODAY'}</button>
+            {!isSub ? <button type="button" className="cd-l st-quiet" disabled={disabled} onClick={onAddSub}>+ SUBTASK</button> : null}
+            <button type="button" className={cx('cd-l st-quiet st-danger', arm && 'cd-late')} disabled={disabled} onClick={() => (arm ? onDelete() : setArm(true))}>{arm ? 'CONFIRM DELETE' : 'DELETE'}</button>
           </div>
-        </div>
-      ) : null}
-
-      {confirmTarget ? (
-        <div className="composer" role="alert" style={{ margin: '0 0 12px' }}>
-          <span className="grow micro">
-            delete {confirmTarget.nested ? 'sub-case' : 'case'} {confirmTarget.name}
-            {confirmTarget.subs > 0
-              ? `, its ${confirmTarget.subs} sub-${confirmTarget.subs === 1 ? 'case' : 'cases'}`
-              : ''}
-            {confirmTarget.entries > 0
-              ? ` and ${confirmTarget.entries} ${confirmTarget.entries === 1 ? 'entry' : 'entries'}`
-              : ''}
-            ? this cannot be undone.
-          </span>
-          <div className="composer__actions">
-            <Pill className="pill--danger" onClick={deleteCase} disabled={disabled}>
-              <Trash2 size={13} strokeWidth={1.5} aria-hidden="true" />
-              Delete {confirmTarget.nested ? 'sub-case' : 'case'}
-            </Pill>
-            <Pill className="pill--ghost" onClick={() => setCaseConfirm(null)}>
-              Cancel
-            </Pill>
+          <div className="cf-acts__row">
+            <label className="cf-opt">
+              <span className="cd-l cd-dim">DUE</span>
+              <input type="date" className="cd-l cf-date" value={isoOf(ownDue)} disabled={disabled} onChange={(e) => onPatch({ dueDate: fromIso(e.target.value) })} aria-label="Due date" />
+            </label>
+            {ownDue !== null ? <button type="button" className="cd-l st-quiet" disabled={disabled} onClick={() => onPatch({ dueDate: null })}>CLEAR</button> : null}
           </div>
-        </div>
-      ) : null}
-
-      {!activeCase ? (
-        <div className="bento">
-          <Card className="span-12">
-            <div className="card__body">
-              <EmptyState
-                lead="No case is open."
-                hint="Create a case and its entries, dates and structure appear here."
-                action={
-                  <Pill onClick={openNewCase}>
-                    <Plus size={13} strokeWidth={1.5} aria-hidden="true" />
-                    New case
-                  </Pill>
-                }
-              />
-            </div>
-          </Card>
-        </div>
-      ) : (
-        /* Deliberately NOT keyed on the case. Keying remounted every panel on
-           the screen, which meant a switch tore the whole thing down and
-           rebuilt it — cards flashing, numbers re-settling, the diagram
-           re-assembling — when almost all of it was about to show the same
-           thing in the same place. Now only what actually differs re-renders,
-           and the ground in the case board flows from one case's shape to the
-           next. The one thing the remount did want is preserved: see the key
-           on Composer. */
-        <div className="bento casework" ref={bentoRef}>
-          {/* ---------------- left: the case itself ---------------- */}
-          {/* The entries are what this screen is FOR, and for most of its life
-              they shared a slot with the diagram — two panels folding over
-              each other, one visible at a time. Having to flip a card over to
-              read the list on the back of it was the cost of fitting both into
-              the middle third of the page. They are not in the middle third
-              any more, so neither of them has to hide. */}
-          <div className="span-7 col col--left casework__main">
-            <Card className="casecard" ref={entriesWheel}>
-              <CardHead
-                className="card__head"
-                title="Entries"
-                subtitle={
-                  `${entryStats.open} open · ${entryStats.overdue} late · ${entryStats.total} logged` +
-                  (entryProject && entryProject.id !== activeId ? ` · in ${entryProject.name || 'sub-case'}` : '')
-                }
-                right={
-                  <HeadRight>
-                    <PillSelect
-                      value={filter}
-                      options={FILTER_OPTIONS}
-                      onChange={setFilter}
-                      label="Filter entries"
-                      align="end"
-                    />
-                    <IconMenu items={sortMenu} label="Sort entries" />
-                  </HeadRight>
-                }
-              />
-              <div className="card__body">
-                <div className="subbar">
-                  <span className="section-label">Sub-cases</span>
-                  <SegmentIsland
-                    items={subItems}
-                    value={entryProject ? entryProject.id : activeId}
-                    onChange={(id) => setSubScope(id === activeId ? null : id)}
-                    onReorder={reorderSub}
-                    label="Sub-cases"
-                  />
-                  <Pill
-                    className="pill--micro"
-                    disabled={disabled}
-                    onClick={() => {
-                      setCaseConfirm(null)
-                      setCaseForm({ mode: 'sub', id: activeId, value: '' })
-                    }}
-                  >
-                    <Plus size={12} strokeWidth={1.5} aria-hidden="true" />
-                    Sub-case
-                  </Pill>
-                </div>
-
-                {/* The single thing worth remounting on a switch: a half-typed
-                    entry must not follow you into a different case. */}
-                <Composer key={activeCase.id} disabled={disabled} onCreate={createEntry} />
-
-                {rows.length === 0 ? (
-                  <EmptyState
-                    lead={filter === 'all' ? 'No entries in this case yet.' : 'Nothing matches this filter.'}
-                    hint={
-                      filter === 'all'
-                        ? 'Log the first one above — it lands here immediately.'
-                        : 'Widen the filter to see the rest of the case.'
-                    }
-                    action={
-                      filter === 'all' ? null : (
-                        <Pill onClick={() => setFilter('all')}>Show everything</Pill>
-                      )
-                    }
-                  />
-                ) : (
-                  <div className="entrylist">
-                    {rows.map(({ task, due, subs, from }) => {
-                      const open = !collapsed.includes(task.id)
-                      const composing = subComposer === task.id
-                      const showBlock = (open && subs.length > 0) || composing
-                      return (
-                        <Fragment key={task.id}>
-                          <EntryRow
-                            entry={task}
-                            now={now}
-                            disabled={disabled}
-                            subCount={subs.length}
-                            subsOpen={open}
-                            from={from}
-                            /* An entry holding subtasks cannot itself become
-                               one — that would be a third level — so it is not
-                               offered as something to drag, and says why. */
-                            canDrag={subs.length === 0}
-                            dragHint={
-                              subs.length === 0
-                                ? 'Drag onto another entry to file it as a subtask'
-                                : 'Has subtasks of its own, so it cannot be filed under another entry'
-                            }
-                            dragging={!!drag && drag.id === task.id}
-                            accepts={!!drag && drag.id !== task.id && drag.parentId !== task.id}
-                            onDragStart={() => setDrag({ id: task.id, parentId: null })}
-                            onDragEnd={() => setDrag(null)}
-                            onDropEntry={() => nestTask(drag && drag.id, task.id)}
-                            moveTargets={moveTargetsFor(task.id, { hasSubs: subs.length > 0 })}
-                            onToggleSubs={() =>
-                              setCollapsed((prev) =>
-                                prev.includes(task.id)
-                                  ? prev.filter((id) => id !== task.id)
-                                  : [...prev, task.id]
-                              )
-                            }
-                            onPatch={(patch) => patchTask(task.id, patch)}
-                            onDelete={() => removeTask(task.id)}
-                            onAddSub={() => {
-                              setCollapsed((prev) => prev.filter((id) => id !== task.id))
-                              setSubComposer(task.id)
-                            }}
-                          />
-
-                          {showBlock ? (
-                            <div className="subtasks">
-                              {open
-                                ? subs.map(({ sub }) => (
-                                    <EntryRow
-                                      key={sub.id}
-                                      entry={sub}
-                                      now={now}
-                                      isSub
-                                      inheritedDue={due}
-                                      disabled={disabled}
-                                      /* A subtask can be dragged to a different
-                                         entry, but nothing may be filed under
-                                         it. */
-                                      canDrag
-                                      dragHint="Drag onto another entry to move it there"
-                                      dragging={!!drag && drag.id === sub.id}
-                                      onDragStart={() => setDrag({ id: sub.id, parentId: task.id })}
-                                      onDragEnd={() => setDrag(null)}
-                                      moveTargets={moveTargetsFor(sub.id, { isSub: true, parentId: task.id })}
-                                      onPatch={(patch) => patchTask(sub.id, patch)}
-                                      onDelete={() => removeTask(sub.id)}
-                                    />
-                                  ))
-                                : null}
-                              {composing ? (
-                                <SubComposer
-                                  disabled={disabled}
-                                  onCreate={(title) => createSub(task.id, title)}
-                                  onCancel={() => setSubComposer(null)}
-                                />
-                              ) : null}
-                            </div>
-                          ) : null}
-                        </Fragment>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-            </Card>
+          <div className="cf-acts__row">
+            <span className="cd-toggles">
+              {PRIORITIES.map((p) => (
+                <button key={p} type="button" className={cx('cd-l cd-toggle', (entry.priority || 'normal') === p && 'is-on')} aria-pressed={(entry.priority || 'normal') === p} disabled={disabled} onClick={() => onPatch({ priority: p })}>{upper(p)}</button>
+              ))}
+            </span>
           </div>
-
-          {/* ---------------- right: the drawing ---------------------------- */}
-          <div className="span-5 casework__side">
-            {/* The board. A card now rather than a bare panel, which is what
-                lets it stand: the turn in section 2 is `.card:has(.flow)`, and
-                it is a card it looks for because a turn needs an edge you can
-                see turning. A drawing shearing on its own, with no frame
-                around it to say why, is the stretch that rule exists to
-                prevent. */}
-            <Card className="flowcard caseboard" aria-label="Case structure">
-              <CardHead
-                className="card__head"
-                title="Case structure"
-                subtitle={caseName}
-                right={
-                  <HeadRight>
-                    <span className="micro dim nowrap">
-                      {graph.nodes.length} {graph.nodes.length === 1 ? 'step' : 'steps'}
-                    </span>
-                    <IconMenu items={caseMenu} label={`Actions for ${caseName}`} />
-                  </HeadRight>
-                }
-              />
-
-              {/* A direct child of the card, not wrapped in a body: the rules
-                  that carry the third dimension down to the step cards run
-                  `.flowcard > .flow`, and a padded box in between would both
-                  break the chain and letterbox the canvas.
-
-                  The same flow the dashboard draws, from the same builder —
-                  two screens showing one case must not disagree about its
-                  shape. No width cap: the flow lays itself out and scales to
-                  whatever box it is handed. */}
-              <CaseFlow
-                cases={list}
-                rootId={activeId}
-                now={now}
-                focus={filter === 'open'}
-                chrome={false}
-                onExpand={(e) => {
-                  boardFrom.current = e.currentTarget
-                  setBoardFull(true)
-                }}
-                className="caseboard__flow"
-              />
-
-              {boardFull ? (
-                <FlowFullscreen
-                  cases={list}
-                  rootId={activeId}
-                  now={now}
-                  focus={filter === 'open'}
-                  title={caseName}
-                  subtitle={`${graph.nodes.length} ${graph.nodes.length === 1 ? 'step' : 'steps'}`}
-                  from={boardFrom.current}
-                  onClose={() => setBoardFull(false)}
-                />
+          {isSub || fileTargets?.length ? (
+            <div className="cf-acts__row">
+              {isSub ? <button type="button" className="cd-l st-quiet" disabled={disabled} onClick={onLift}>MAKE IT AN ENTRY</button> : null}
+              {fileTargets?.length ? (
+                <select
+                  className="cd-l st-sel st-sel--add"
+                  value=""
+                  disabled={disabled}
+                  aria-label={isSub ? 'Move it under another entry' : 'File it under another entry'}
+                  onChange={(e) => { const t = fileTargets.find((x) => String(x.id) === e.target.value); if (t) onFile(t.id) }}
+                >
+                  <option value="">{isSub ? 'MOVE UNDER…' : 'FILE UNDER…'}</option>
+                  {fileTargets.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+                </select>
               ) : null}
-
-              <div className="card__foot">
-                <span className="nowrap">{nextDueText}</span>
-                <span className="caseboard__meter">
-                  <Meter value={stats.completion} label={`Completion of ${caseName}`} />
-                </span>
-              </div>
-            </Card>
-          </div>
+            </div>
+          ) : null}
         </div>
-      )}
-    </WithRail>
+      ) : null}
+    </div>
   )
 }
 

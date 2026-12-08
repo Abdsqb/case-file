@@ -108,7 +108,7 @@ const BUILD_MS = 2300;
  * is a screen that appears instantly, never a blank one.
  */
 /* The screens with a details rail down their left side (ui/Rail.jsx). */
-const RAIL_VIEWS = new Set(['dashboard', 'cases']);
+const RAIL_VIEWS = new Set(['dashboard']);
 
 function BuildStage({ stamp, children }) {
   const [building, setBuilding] = useState(true);
@@ -248,17 +248,7 @@ export default function App() {
         <div className="empty__hint">{loadError}</div>
       </div>
     );
-  } else if (view === 'cases') {
-    body = (
-      <CaseFiles
-        projects={projects}
-        now={now}
-        activeCaseId={activeCaseId}
-        onSelectCase={setActiveCaseId}
-        onMutate={refresh}
-      />
-    );
-  } else if (view === 'calendar') {
+  } else if (view === 'cases' || view === 'calendar') {
     // Full screen once the cases are in (below); nothing in the shell before.
     body = null;
   } else if (view === 'plan' || view === 'studyplan') {
@@ -285,6 +275,13 @@ export default function App() {
     return (
       <Suspense fallback={<div className="cd" />}>
         {view === 'plan' ? <Plan onGo={go} /> : <StudyPlan now={now} onGo={go} />}
+      </Suspense>
+    );
+  }
+  if (loaded && view === 'cases' && !(loadError && projects.length === 0)) {
+    return (
+      <Suspense fallback={<div className="cd" />}>
+        <CaseFiles projects={projects} now={now} activeCaseId={activeCaseId} onSelectCase={setActiveCaseId} onMutate={refresh} onGo={go} />
       </Suspense>
     );
   }

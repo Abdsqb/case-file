@@ -249,3 +249,69 @@ a.fs-wire__row:hover .fs-wire__t { color: var(--ink); }
 .st-ed__by { margin-left: 13px; font-size: 11px; line-height: 15px; color: var(--ink-3); }
 .cd .st-ed__row .st-in { flex: 1 1 0; width: auto; }
 .cd .st-ed__row .st-in--num { flex: none; width: 34px; }
+
+/* ------------------------------- case files ------------------------------- */
+
+/* The structure: a knot of points a node, its name over a dotted rule. */
+.cd .cf-node {
+  position: absolute; z-index: 1; display: grid; align-content: start; gap: 7px; height: 44px;
+  padding: 5px 0 0 !important; text-align: left; background: none;
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.25s ease;
+}
+.cf-node__t {
+  font-size: 12px; line-height: 14px; color: var(--ink-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color 0.15s ease;
+}
+.cd .cf-node__m { color: var(--ink-3); line-height: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cf-node.is-case .cf-node__t, .cf-node.is-subcase .cf-node__t { color: var(--ink); font-size: 13px; }
+.cf-node.is-overdue .cf-node__t { color: var(--ink); }
+.cf-node.is-done .cf-node__t { color: var(--ink-3); text-decoration: line-through; text-decoration-color: var(--ink-4); }
+/* Hovered or picked: it lifts a little and lights, and the rest dims. */
+.cf-node:hover, .cf-node.is-on { transform: translateY(-2px); }
+.cf-node:hover .cf-node__t, .cf-node.is-on .cf-node__t { color: var(--ink); }
+.cf-node:hover .cf-node__m, .cf-node.is-on .cf-node__m { color: var(--ink-2); }
+.cf-frame.is-hovering .cf-node:not(:hover) { opacity: 0.62; }
+.cf-spot { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.3s ease; }
+.cf-spot.is-on { opacity: 1; }
+
+/* The entries. */
+.cf-list { margin-top: 8px; }
+.cf-row { border-bottom: 1px solid var(--ink-4); }
+.cd .cf-row__hit {
+  display: grid; grid-template-columns: 5px minmax(0, 1fr) auto; gap: 12px; align-items: start;
+  width: 100%; padding: 10px 0 !important; text-align: left;
+}
+.cd .cf-row.is-sub .cf-row__hit { padding-left: 16px !important; }
+.cf-row__hit:hover .fs-row__title { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--ink-3); }
+.cf-row.is-sub .fs-row__title { font-size: 12px; color: var(--ink-2); }
+.cf-row.is-on .fs-row__title { color: var(--ink); }
+.cf-row.is-done .fs-row__title { color: var(--ink-3); text-decoration: line-through; text-decoration-color: var(--ink-4); }
+.cf-dot { width: 5px; height: 5px; margin-top: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--ink-2); }
+.cf-dot.is-overdue { background: var(--late); box-shadow: none; }
+.cf-dot.is-urgent { background: var(--ink); box-shadow: none; }
+.cf-dot.is-soon { background: var(--ink-2); box-shadow: none; }
+.cf-dot.is-done { box-shadow: inset 0 0 0 1px var(--ink-4); }
+.cf-when { padding-top: 3px; white-space: nowrap; }
+.cf-acts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 0 0 12px 17px; animation: cd-in 0.2s ease both; }
+.cf-row.is-sub .cf-acts { padding-left: 33px; }
+.cf-acts__row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 28px; }
+.cf-acts__row .cd-toggles { margin-left: -6px; }
+.cd .st-quiet.is-lit { color: var(--ink); }
+.cf-opt { display: inline-flex; align-items: center; gap: 10px; }
+.cd .cf-date {
+  padding: 3px 0 !important; border: 0; border-radius: 0; background: transparent; color: var(--ink);
+  color-scheme: dark; outline: none; user-select: text; -webkit-user-select: text;
+}
+.cd .cf-write { position: static; margin-top: 16px; gap: 6px; animation: none; }
+.cd .cf-write.is-sub { margin: 4px 0 10px 16px; }
+.cf-opts { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 2px 12px; }
+.cf-filters { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 10px; }
+.cf-filters .cd-toggles { margin-left: -6px; }
+.cf-scope { display: flex; flex-wrap: wrap; gap: 0 2px; margin: 12px 0 0 -6px; }
+.cf-error { margin-top: 10px; }
+
+/* The cases. */
+.cd .cf-folder { width: 100%; text-align: left; }
+.cd .cf-folder:disabled { cursor: default; opacity: 1; }
+.cf-folder.is-on .cd-bright { text-decoration: underline; text-underline-offset: 4px; }
+.cf-tip { margin-top: 14px !important; }

@@ -12,7 +12,7 @@ import { CalendarDays, ChartColumn, Folder, GraduationCap, LayoutGrid, ListTodo,
 export const NAV = [
   { id: 'dashboard', label: 'Dashboard', short: 'Home' },
   /* The cloud: one entry at a time, full screen (views/Condense.jsx). */
-  { id: 'condense', label: 'Now', short: 'Now' },
+  { id: 'condense', label: 'Cloud', short: 'Cloud' },
   { id: 'cases', label: 'Case files', short: 'Cases' },
   { id: 'reporting', label: 'Reporting', short: 'Reports' },
   { id: 'calendar', label: 'Calendar', short: 'Calendar' },

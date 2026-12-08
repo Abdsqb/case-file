@@ -1,108 +1,116 @@
 /**
- * Condense.jsx — the Now screen.
+ * Condense.jsx — the cloud.
  *
- * No list. The archive is one cloud (lib/condense/engine.js): the middle is
- * now, distance out is time until due, direction is the case. One entry at a
- * time is condensed out of it, in points, and the hands do the rest:
+ * The archive as one field of points in a square frame (lib/condense/engine.js):
+ * the middle is now, distance out is time until due, direction is the case.
+ * High-priority entries carry trackers joined by lines.
  *
- *   flick up        done; its points fall to the floor (today's record)
- *   drag down       later; a ruler of days, let go on one
- *   swipe sideways  the next one, or back
- *   hold the cloud  a lens; only what is under it is named; lift on one to pick it
- *   type            one line; the case and the day are read from the words
+ *   tap a cloud      zoom into it: its own cloud, its steps as smaller clouds
+ *                    around it, and its details on the side
+ *   drag a cloud     a ruler of days; let go on one to move it there
+ *   hold still       a lens; only what is under it is named; lift on one to open it
+ *   type             one line; the case and the day are read from the words,
+ *                    and a ghost tracker shows where it will land
  *
- * Every change can be undone from the line at the bottom for a few seconds.
- * Keys: ← → next/back, ↑ done, ↓ later (↑↓ pick a day, Enter), Esc, Ctrl+Z.
+ * Every change can be undone from the status line for a few seconds.
+ * Keys: Esc backs out, Ctrl+Z undoes, typing goes to the line.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import '@fontsource-variable/manrope';
 import '../condense.css';
-import { createTask, deleteTask, updateTask } from '../lib/api.js';
+import { createSubtask, createTask, deleteTask, updateTask } from '../lib/api.js';
 import { Cloud } from '../lib/condense/engine.js';
-import { buildModel, dueText, laterSlots, readLine, startOfDay, DAY } from '../lib/condense/model.js';
+import { buildModel, dayLabel, dueText, laterSlots, noonOf, readLine, rnFor, startOfDay, DAY, EDGE_DAYS } from '../lib/condense/model.js';
 
-const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const DONE_KEY = (d) => `casefile:now:done:${d}`;
-const LEARNED_KEY = 'casefile:now:learned';
-const HOLD_MS = 200;
+const TRACK_KEY = 'casefile:cloud:track';
+const RINGS_KEY = 'casefile:cloud:rings';
+const LEARNED_KEY = 'casefile:cloud:learned';
+const HOLD_MS = 220;
 const MOVE_PX = 10;
+const RINGS = [{ days: 1, label: 'TOMORROW' }, { days: 7, label: '1 WEEK' }, { days: 14, label: '2 WEEKS' }];
 
-const readNum = (k) => { try { return Number(localStorage.getItem(k)) || 0; } catch { return 0; } };
-const writeNum = (k, v) => { try { localStorage.setItem(k, String(v)); } catch { /* private mode */ } };
+const readStr = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
+const writeStr = (k, v) => { try { localStorage.setItem(k, String(v)); } catch { /* private mode */ } };
 const buzz = (ms = 8) => { try { navigator.vibrate?.(ms); } catch { /* no vibration */ } };
-const short = (s, n = 34) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+const short = (s, n = 30) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+const pad2 = (n) => String(n).padStart(2, '0');
+const dd = (due, now) => (due == null ? null : Math.round((startOfDay(due) - startOfDay(now)) / DAY));
+
+/** "+13H", "+2D", "−1D · LATE", "NO DATE": how a tracker says when. */
+function offsetText(e, now) {
+  if (e.due == null) return 'NO DATE';
+  if (e.dayDiff < 0) return `−${-e.dayDiff}D · LATE`;
+  const hours = (e.due - now) / 3600000;
+  if (hours < 24) return `+${Math.max(1, Math.round(hours))}H`;
+  return `+${e.dayDiff}D`;
+}
+function agoText(ms, now) {
+  if (!ms) return '';
+  const days = Math.floor((now - ms) / DAY);
+  return days <= 0 ? 'OPENED TODAY' : days === 1 ? 'OPENED YESTERDAY' : `OPENED ${days}D AGO`;
+}
 
 export default function Condense({ projects, now, onMutate, onExit, onOpenCase }) {
   const rootRef = useRef(null);
   const canvasRef = useRef(null);
+  const writeRef = useRef(null);
   const inputRef = useRef(null);
-  const mirrorRef = useRef(null);
   const engine = useRef(null);
 
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [overrides, setOverrides] = useState({});
   const model = useMemo(() => buildModel(projects, now, overrides), [projects, now, overrides]);
-  const [focusId, setFocusId] = useState(null);
-  const focus = model.entries.find((e) => e.id === focusId) || null;
-  const [bbox, setBbox] = useState(null);
-  const [fontReady, setFontReady] = useState(false);
+  const [plotted, setPlotted] = useState(0);        // bumps once the engine has the model
 
-  const [mode, setMode] = useState('focus');       // focus | drag | look | later
-  const [upReady, setUpReady] = useState(false);
+  const [mode, setMode] = useState('field');        // field | look | drag | detail
+  const [openId, setOpenId] = useState(null);
+  const open = model.entries.find((e) => e.id === openId) || null;
+  const [layout, setLayout] = useState(null);       // the opened entry's steps, placed
   const [slot, setSlot] = useState(-1);
   const [lensItems, setLensItems] = useState([]);
   const [text, setText] = useState('');
-  const [toast, setToast] = useState(null);         // { text, undo?, error? }
-  const [landed, setLanded] = useState(null);       // { x, y, text } after writing
-  const [doneToday, setDoneToday] = useState(() => readNum(DONE_KEY(dayKey())));
-  const [learned, setLearned] = useState(() => readNum(LEARNED_KEY));
+  const [toast, setToast] = useState(null);
+  const [landed, setLanded] = useState(null);
+  const [track, setTrack] = useState(() => readStr(TRACK_KEY, 'high'));
+  const [rings, setRings] = useState(() => readStr(RINGS_KEY, 'on') === 'on');
+  const [learned, setLearned] = useState(() => Number(readStr(LEARNED_KEY, '0')) || 0);
 
   const slots = useMemo(() => laterSlots(now), [now]);
-  const preview = useMemo(() => (text.trim() ? readLine(text, model, now, focus?.caseId) : null), [text, model, now, focus?.caseId]);
+  const preview = useMemo(() => (text.trim() ? readLine(text, model, now, open?.caseId) : null), [text, model, now, open?.caseId]);
+  const tracked = useMemo(() => (track === 'off' ? [] : model.entries.filter((e) => track === 'all' || e.priority === 'high').slice(0, 16)), [model, track]);
 
-  // The latest of everything, for handlers that outlive a render.
   const S = useRef({});
-  S.current = { model, focus, mode, slot, slots, size, text };
+  S.current = { model, mode, slot, slots, open, size, text };
 
   /* ------------------------------ the engine ------------------------------ */
 
   useLayoutEffect(() => {
     const cloud = new Cloud(canvasRef.current);
     engine.current = cloud;
-    const fit = () => {
-      const w = window.innerWidth, h = window.innerHeight;
-      cloud.resize(w, h);
-      setSize({ w, h });
-    };
+    const fit = () => { const w = window.innerWidth, h = window.innerHeight; cloud.resize(w, h); setSize({ w, h }); setPlotted((n) => n + 1); };
     fit();
-    cloud.setFloor(readNum(DONE_KEY(dayKey())));
     cloud.start();
     window.addEventListener('resize', fit);
-    document.fonts?.load('500 100px "Manrope Variable"').then(() => setFontReady(true), () => setFontReady(true));
     return () => { window.removeEventListener('resize', fit); cloud.stop(); };
   }, []);
 
-  // The data moved: re-plot the cloud.
-  useEffect(() => { engine.current?.setModel(model); }, [model]);
-
-  // What is in front, and keeping it right when the data or the size changes.
-  const shown = useRef({ id: undefined, title: '', w: 0, h: 0 });
   useEffect(() => {
     const cloud = engine.current;
-    if (!cloud || !fontReady || !size.w) return;
-    let entry = focus;
-    if (!entry && model.entries.length) { entry = model.entries[0]; setFocusId(entry.id); return; }
-    const title = entry ? entry.title : 'All clear';
-    const last = shown.current;
-    let how = null;
-    if (last.id === undefined) how = 'emerge';
-    else if ((entry?.id ?? null) !== last.id) how = 'emerge';
-    else if (title !== last.title || last.w !== size.w || last.h !== size.h) how = 'stay';
-    if (!how) return;
-    shown.current = { id: entry?.id ?? null, title, w: size.w, h: size.h };
-    cloud.show(entry, title, how).then(setBbox);
-  }, [focus, model.entries, fontReady, size.w, size.h]);
+    cloud.ringRn = RINGS.map((r) => rnFor(Date.now() + r.days * DAY, Date.now(), r.days));
+    cloud.setModel(model);
+    setPlotted((n) => n + 1);
+  }, [model]);
+  useEffect(() => { engine.current.tracked = tracked.map((e) => e.id); }, [tracked]);
+  useEffect(() => { engine.current.rings = rings; }, [rings]);
+
+  /* The opened entry keeps up with its data: a step added or ticked, or gone. */
+  const openSig = open ? `${open.id}|${open.title}|${open.subs.map((s) => `${s.id}:${s.title}:${s.completed ? 1 : 0}`).join(',')}` : '';
+  useEffect(() => {
+    if (mode !== 'detail') return;
+    if (!open) { engine.current.close(); setMode('field'); setOpenId(null); return; }
+    setLayout(engine.current.open(open, { refresh: true }));
+  }, [openSig, size.w, size.h]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* Overrides are dropped once the server's copy agrees with them. */
   useEffect(() => {
@@ -110,160 +118,159 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
       const ids = Object.keys(o);
       if (!ids.length) return o;
       const live = new Map();
-      for (const p of projects || []) for (const t of p.tasks || []) live.set(String(t.id), t);
+      for (const p of projects || []) for (const t of p.tasks || []) { live.set(String(t.id), t); for (const s of t.subtasks || []) live.set(String(s.id), s); }
       let changed = false; const next = { ...o };
       for (const id of ids) {
         const t = live.get(id); const v = o[id];
-        const agrees = !t ? v.completed === true
-          : (v.completed === undefined || !!t.completed === v.completed) && (v.dueDate === undefined || (t.dueDate ?? null) === v.dueDate);
+        const agrees = !t ? v.completed === true : Object.entries(v).every(([k, val]) => (k === 'completed' ? !!t.completed === val : (t[k] ?? null) === val));
         if (agrees) { delete next[id]; changed = true; }
       }
       return changed ? next : o;
     });
   }, [projects]);
 
-  const learn = useCallback(() => setLearned((n) => { const v = n + 1; writeNum(LEARNED_KEY, v); return v; }), []);
+  const learn = useCallback(() => setLearned((n) => { writeStr(LEARNED_KEY, n + 1); return n + 1; }), []);
   const say = useCallback((t) => { setToast(t); clearTimeout(say.t); say.t = setTimeout(() => setToast(null), t.error ? 7000 : 6000); }, []);
+  const failed = useCallback((err) => say({ text: `COULD NOT SAVE · ${String(err?.message || err).slice(0, 80)}`, error: true }), [say]);
+  const saved = useCallback(() => onMutate?.({ quiet: true }), [onMutate]);
+  const patch = useCallback((id, p) => setOverrides((o) => ({ ...o, [String(id)]: { ...o[String(id)], ...p } })), []);
 
-  /* -------------------------------- moving -------------------------------- */
+  /* --------------------------------- doing -------------------------------- */
 
-  /** Brings an entry forward, folding the current one back into its knot. */
-  const bring = useCallback((entry, how = 'swap') => {
+  const openEntry = useCallback((entry) => {
     if (!entry) return;
-    shown.current = { ...shown.current, id: entry.id, title: entry.title };
-    setFocusId(entry.id);
-    engine.current.show(entry, entry.title, how).then(setBbox);
-  }, []);
-
-  const step = useCallback((dir) => {
-    const { model: m, focus: f } = S.current;
-    if (!m.entries.length) return;
-    const i = Math.max(0, m.entries.findIndex((e) => e.id === f?.id));
-    bring(m.entries[(i + dir + m.entries.length) % m.entries.length]);
+    setOpenId(entry.id);
+    setLayout(engine.current.open(entry));
+    setMode('detail');
     buzz(6);
-  }, [bring]);
+  }, []);
+  const closeEntry = useCallback(() => { engine.current.close(); setMode('field'); setOpenId(null); setLayout(null); }, []);
 
-  /** The entry after this one once it has left the queue. */
-  const after = (m, e) => {
-    const i = m.entries.findIndex((x) => x.id === e.id);
-    const rest = m.entries.filter((x) => x.id !== e.id);
-    return rest.length ? rest[Math.min(Math.max(0, i), rest.length - 1)] : null;
-  };
-
-  const complete = useCallback(() => {
-    const { model: m, focus: e } = S.current;
-    if (!e) return;
-    const next = after(m, e);
-    const id = String(e.id);
-    setOverrides((o) => ({ ...o, [id]: { ...o[id], completed: true } }));
-    shown.current = { ...shown.current, id: next ? next.id : null, title: next ? next.title : 'All clear' };
-    setFocusId(next ? next.id : null);
-    engine.current.show(next, next ? next.title : 'All clear', 'burst').then(setBbox);
-    const key = DONE_KEY(dayKey());
-    setDoneToday((n) => { writeNum(key, n + 1); return n + 1; });
+  const complete = useCallback((e) => {
+    patch(e.id, { completed: true });
+    engine.current.burst(); engine.current.close();
+    setMode('field'); setOpenId(null); setLayout(null);
     buzz(14);
-    updateTask(e.id, { completed: true }).then(() => onMutate?.({ quiet: true })).catch((err) => {
-      setOverrides((o) => ({ ...o, [id]: { ...o[id], completed: false } }));
-      say({ text: `COULD NOT SAVE · ${String(err.message || err).slice(0, 80)}`, error: true });
-    });
-    say({
-      text: `DONE · ${short(e.title, 40)}`,
-      undo: () => {
-        setOverrides((o) => ({ ...o, [id]: { ...o[id], completed: false } }));
-        setDoneToday((n) => { const v = Math.max(0, n - 1); writeNum(key, v); return v; });
-        engine.current.floorCount = Math.max(0, engine.current.floorCount - 1);
-        updateTask(e.id, { completed: false }).then(() => onMutate?.({ quiet: true })).catch(() => {});
-        setTimeout(() => bring({ ...e }, 'swap'), 0);
-      },
-    });
-  }, [bring, onMutate, say]);
+    updateTask(e.id, { completed: true }).then(saved).catch((err) => { patch(e.id, { completed: false }); failed(err); });
+    say({ text: `DONE · ${short(e.title, 40)}`, undo: () => { patch(e.id, { completed: false }); updateTask(e.id, { completed: false }).then(saved).catch(failed); } });
+  }, [failed, patch, saved, say]);
 
-  const postpone = useCallback((choice) => {
-    const { model: m, focus: e } = S.current;
-    if (!e || !choice) return;
-    const id = String(e.id);
+  const redate = useCallback((e, due, label) => {
     const was = e.due ?? null;
-    if ((choice.due ?? null) === was) return;
-    const next = after(m, e);
-    setOverrides((o) => ({ ...o, [id]: { ...o[id], dueDate: choice.due } }));
-    if (next) bring(next, 'swap');
+    if ((due ?? null) === was) return;
+    patch(e.id, { dueDate: due });
     buzz(10);
-    updateTask(e.id, { dueDate: choice.due }).then(() => onMutate?.({ quiet: true })).catch((err) => {
-      setOverrides((o) => ({ ...o, [id]: { ...o[id], dueDate: was } }));
-      say({ text: `COULD NOT SAVE · ${String(err.message || err).slice(0, 80)}`, error: true });
-    });
-    say({
-      text: `${short(e.title, 32)} · ${choice.label}`,
-      undo: () => {
-        setOverrides((o) => ({ ...o, [id]: { ...o[id], dueDate: was } }));
-        updateTask(e.id, { dueDate: was }).then(() => onMutate?.({ quiet: true })).catch(() => {});
-        setTimeout(() => bring({ ...e }, 'swap'), 0);
-      },
-    });
-  }, [bring, onMutate, say]);
+    updateTask(e.id, { dueDate: due }).then(saved).catch((err) => { patch(e.id, { dueDate: was }); failed(err); });
+    say({ text: `${short(e.title, 30)} · ${label}`, undo: () => { patch(e.id, { dueDate: was }); updateTask(e.id, { dueDate: was }).then(saved).catch(failed); } });
+  }, [failed, patch, saved, say]);
+
+  const setPriority = useCallback((e, priority) => {
+    if (e.priority === priority) return;
+    const was = e.priority;
+    patch(e.id, { priority });
+    updateTask(e.id, { priority }).then(saved).catch((err) => { patch(e.id, { priority: was }); failed(err); });
+  }, [failed, patch, saved]);
+
+  const rename = useCallback((e, title) => {
+    const t = title.replace(/\s+/g, ' ').trim();
+    if (!t || t === e.title) return;
+    patch(e.id, { title: t });
+    updateTask(e.id, { title: t }).then(saved).catch((err) => { patch(e.id, { title: e.title }); failed(err); });
+  }, [failed, patch, saved]);
+
+  const toggleStep = useCallback((sub) => {
+    const done = !sub.completed;
+    patch(sub.id, { completed: done });
+    engine.current.setSatDone(sub.id, done);
+    buzz(done ? 10 : 6);
+    updateTask(sub.id, { completed: done }).then(saved).catch((err) => { patch(sub.id, { completed: !done }); engine.current.setSatDone(sub.id, !done); failed(err); });
+  }, [failed, patch, saved]);
+
+  const addStep = useCallback(async (e, title) => {
+    const t = title.trim();
+    if (!t) return false;
+    try { await createSubtask(e.id, t); saved(); return true; } catch (err) { failed(err); return false; }
+  }, [failed, saved]);
 
   /* ------------------------------- writing -------------------------------- */
+
+  const landingOf = useCallback((read) => {
+    const cloud = engine.current;
+    const kase = S.current.model.cases.find((c) => c.id === read.caseId);
+    const rn = read.due == null ? 0.95 : rnFor(read.due, Date.now());
+    return cloud.polar(kase ? kase.angle : 0, rn);
+  }, []);
+
+  // The ghost tracker: where the sentence will land, while it is being typed.
+  useEffect(() => {
+    const cloud = engine.current;
+    if (!preview || !preview.caseId || mode !== 'field') { cloud.ghost = null; return; }
+    const [x, y] = landingOf(preview);
+    const box = writeRef.current?.querySelector('.cd-write__field')?.getBoundingClientRect();
+    cloud.ghost = { x, y, from: box ? [box.right - 6, box.top] : [x, y + 120] };
+  }, [preview, mode, landingOf, plotted]);
 
   const submit = useCallback(async (ev) => {
     ev?.preventDefault();
     const read = preview;
     if (!read || !read.title || !read.caseId) return;
     const cloud = engine.current;
-    const kase = S.current.model.cases.find((c) => c.id === read.caseId);
-    const input = inputRef.current.getBoundingClientRect();
-    const textW = Math.min(input.width, mirrorRef.current?.offsetWidth || input.width);
-    const left = input.left + (input.width - textW) / 2;
-    const rn = read.due == null ? 0.96 : Math.min(0.92, 0.17 + 0.165 * Math.sqrt(Math.max(0, (read.due - Date.now()) / DAY) + 0.15));
-    const to = cloud.polar(kase ? kase.angle : 0, rn);
-    cloud.stream({ x0: left, x1: left + textW, y0: input.top + 6, y1: input.bottom - 8 }, to);
+    const to = landingOf(read);
+    const box = inputRef.current.getBoundingClientRect();
+    cloud.stream({ x0: box.left + 10, x1: box.right - 20, y0: box.top + 4, y1: box.bottom - 4 }, to);
+    cloud.ghost = null;
+    const keep = text;
     setText('');
-    setLanded({ x: to[0], y: to[1], text: `${read.caseName}${read.due != null ? ` · ${dueText({ due: read.due, dayDiff: Math.round((startOfDay(read.due) - startOfDay(Date.now())) / DAY) }, Date.now()).replace(/^DUE /, '')}` : ''}` });
-    clearTimeout(submit.t); submit.t = setTimeout(() => setLanded(null), 3200);
+    setLanded({ x: to[0], y: to[1], text: `${read.caseName}${read.due != null ? ` · ${dayLabel(read.due)}` : ''}` });
+    clearTimeout(submit.t); submit.t = setTimeout(() => setLanded(null), 3400);
     buzz(10);
     try {
       const made = await createTask(read.caseId, { title: read.title, priority: read.priority, dueDate: read.due });
-      onMutate?.({ quiet: true });
-      say({
-        text: `ADDED · ${short(read.title, 36)}`,
-        undo: () => { if (made?.id != null) deleteTask(made.id).then(() => onMutate?.({ quiet: true })).catch(() => {}); },
-      });
+      saved();
+      say({ text: `ADDED · ${short(read.title, 36)}`, undo: () => { if (made?.id != null) deleteTask(made.id).then(saved).catch(failed); } });
     } catch (err) {
-      setText(text);
+      setText(keep);
       say({ text: `COULD NOT ADD · ${String(err.message || err).slice(0, 80)}`, error: true });
     }
-  }, [preview, onMutate, say, text]);
+  }, [preview, landingOf, text, saved, say, failed]);
 
   /* ------------------------------- gestures ------------------------------- */
 
   const G = useRef(null);
-  const inTitle = (x, y) => {
-    const b = engine.current?.bbox;
-    return b && x > b.x0 - 40 && x < b.x1 + 40 && y > b.y0 - 40 && y < b.y1 + 40;
+  const fieldFrame = () => { const f = engine.current.field; return { x0: f.cx - f.side / 2, x1: f.cx + f.side / 2, y0: f.cy - f.side / 2, y1: f.cy + f.side / 2 }; };
+  const ruler = () => {
+    const f = fieldFrame(); const w = S.current.size.w; const n = S.current.slots.length;
+    const x = w - f.x1 > 220 ? f.x1 + 46 : f.x1 - 170;
+    const top = f.y0 + 16, gap = (f.y1 - f.y0 - 32) / Math.max(1, n - 1);
+    return { x, top, gap, rows: S.current.slots.map((s, k) => top + k * gap) };
   };
-  const slotAt = (dy) => (dy < 46 ? -1 : Math.min(S.current.slots.length - 1, Math.floor((dy - 46) / 56)));
 
   const lensUpdate = (x, y) => {
     const cloud = engine.current;
     cloud.moveLens(x, y);
-    const found = cloud.near(x, y, cloud.lens.r).slice(0, 5);
-    cloud.trackers = found.map((f) => ({ x: f.x, y: f.y, s: Math.max(30, Math.min(52, (cloud.knotR.get(f.e.id) || 10) * 3)) }));
+    const found = cloud.near(x, y, cloud.lens.r).slice(0, 6);
+    cloud.lensTrack = found.map((f) => ({ x: f.x, y: f.y, s: cloud.trackSize(f.e.id) }));
     const key = found.map((f) => f.e.id).join(',');
-    if (key !== G.current?.lensKey) {
-      if (G.current) G.current.lensKey = key;
-      let floorY = -Infinity;
-      setLensItems(found.slice().sort((a, b) => a.y - b.y).map((f) => ({ id: f.e.id, title: f.e.title, due: dueText(f.e, Date.now()), late: f.e.dayDiff != null && f.e.dayDiff < 0, x: f.x, y: f.y, s: Math.max(30, Math.min(52, (cloud.knotR.get(f.e.id) || 10) * 3)) })).map((it) => { const top = Math.max(it.y - it.s / 2 - 4, floorY + 34); floorY = top; return { ...it, top }; }));
-    }
+    if (key === G.current?.lensKey) return;
+    if (G.current) G.current.lensKey = key;
+    let floor = -Infinity;
+    setLensItems(found.slice().sort((a, b) => a.y - b.y).map((f) => {
+      const s = cloud.trackSize(f.e.id);
+      const top = Math.max(f.y - s / 2 - 4, floor + 34); floor = top;
+      return { id: f.e.id, title: f.e.title, when: offsetText(f.e, Date.now()), late: f.e.dayDiff != null && f.e.dayDiff < 0, x: f.x, s, top };
+    }));
   };
 
   const onPointerDown = (ev) => {
-    if (ev.button > 0) return;
-    if (ev.target.closest('input, button, a, .cd-ui')) return;
-    if (G.current) return;
+    if (ev.button > 0 || G.current) return;
+    if (ev.target.closest('input, textarea, button, a, .cd-ui')) return;
     const x = ev.clientX, y = ev.clientY;
-    try { rootRef.current.setPointerCapture(ev.pointerId); } catch { /* a pointer the browser has already let go */ }
-    const g = { id: ev.pointerId, x0: x, y0: y, x, y, t0: performance.now(), lastT: performance.now(), lastY: y, lastX: x, vx: 0, vy: 0, on: inTitle(x, y) ? 'title' : 'bg', axis: null, lensKey: '' };
+    try { rootRef.current.setPointerCapture(ev.pointerId); } catch { /* already gone */ }
+    const st = S.current;
+    const knot = st.mode === 'field' ? engine.current.knotAt(x, y) : null;
+    const g = { id: ev.pointerId, x0: x, y0: y, x, y, knot, axis: null, lensKey: '' };
     G.current = g;
-    if (S.current.mode === 'focus') {
+    if (st.mode === 'field') {
       g.hold = setTimeout(() => {
         if (G.current !== g || g.axis) return;
         g.axis = 'look';
@@ -271,41 +278,30 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
         setMode('look');
         lensUpdate(g.x, g.y);
         buzz(6);
-      }, g.on === 'bg' ? HOLD_MS : HOLD_MS + 160);
+      }, knot ? HOLD_MS + 200 : HOLD_MS);
     }
   };
 
   const onPointerMove = (ev) => {
     const g = G.current;
     if (!g || ev.pointerId !== g.id) return;
-    const x = ev.clientX, y = ev.clientY, t = performance.now();
-    const dtm = Math.max(1, t - g.lastT);
-    g.vx = (x - g.lastX) / dtm; g.vy = (y - g.lastY) / dtm; g.lastT = t; g.lastX = x; g.lastY = y; g.x = x; g.y = y;
-    const dx = x - g.x0, dy = y - g.y0;
-    if (g.axis === 'look') { lensUpdate(x, y); return; }
+    g.x = ev.clientX; g.y = ev.clientY;
+    const dx = g.x - g.x0, dy = g.y - g.y0;
+    if (g.axis === 'look') { lensUpdate(g.x, g.y); return; }
     if (!g.axis) {
-      if (Math.hypot(dx, dy) < MOVE_PX || !S.current.focus) return;
+      if (Math.hypot(dx, dy) < MOVE_PX) return;
       clearTimeout(g.hold);
-      g.axis = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y';
-      setMode(g.axis === 'y' && dy > 0 ? 'later' : 'drag');
+      if (!g.knot || S.current.mode !== 'field') { g.axis = 'none'; return; }
+      g.axis = 'drag';
+      setMode('drag');
     }
+    if (g.axis !== 'drag') return;
     const cloud = engine.current;
-    if (g.axis === 'x') cloud.setOffset(dx * 0.7, 0);
-    else {
-      if (dy > 0) {
-        if (S.current.mode !== 'later') setMode('later');
-        const b = cloud.bbox; const clear = b ? Math.max(0, b.x1 - (S.current.size.w - 250)) : 0;
-        cloud.setOffset(-clear, Math.min(dy, 260) * 0.85);
-        const s = slotAt(dy);
-        if (s !== S.current.slot) { setSlot(s); if (s >= 0) buzz(4); }
-        if (upReady) setUpReady(false);
-      } else {
-        if (S.current.mode !== 'drag') { setMode('drag'); setSlot(-1); }
-        cloud.setOffset(0, Math.max(dy, -260) * 0.8);
-        const ready = dy < -80;
-        if (ready !== upReady) { setUpReady(ready); if (ready) buzz(6); }
-      }
-    }
+    const R = ruler();
+    let s = -1;
+    if (Math.hypot(dx, dy) > 36) { let best = Infinity; R.rows.forEach((ry, k) => { const d = Math.abs(ry - g.y); if (d < best) { best = d; s = k; } }); }
+    cloud.drag = { id: g.knot.id, dx, dy, to: s >= 0 ? [R.x - 8, R.rows[s]] : null };
+    if (s !== S.current.slot) { setSlot(s); if (s >= 0) buzz(4); }
   };
 
   const endGesture = (ev, cancelled = false) => {
@@ -314,159 +310,206 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
     clearTimeout(g.hold);
     G.current = null;
     const cloud = engine.current;
-    const dx = g.x - g.x0, dy = g.y - g.y0;
+    const st = S.current;
     if (g.axis === 'look') {
       cloud.setLook(false);
-      const pick = cancelled ? null : cloud.near(g.x, g.y, 64)[0];
-      const cur = S.current.focus;
-      if (pick && pick.e.id !== cur?.id) bring(pick.e, 'swap');
-      else cloud.expand();
       setLensItems([]);
-      setMode('focus');
+      setMode('field');
+      const pick = cancelled ? null : cloud.near(g.x, g.y, 64)[0];
+      if (pick) openEntry(pick.e);
       return;
     }
-    cloud.setOffset(0, 0);
-    setMode('focus'); setUpReady(false);
-    const chosen = S.current.slot;
-    setSlot(-1);
-    if (cancelled || !g.axis) return;
-    if (g.axis === 'x') {
-      if (Math.abs(dx) > 90 || Math.abs(g.vx) > 0.7) { step(dx < 0 ? 1 : -1); learn(); }
+    if (g.axis === 'drag') {
+      const chosen = st.slot;
+      cloud.drag = null;
+      setSlot(-1); setMode('field');
+      if (!cancelled && chosen >= 0) { const sl = st.slots[chosen]; redate(g.knot, sl.due, sl.label); learn(); }
       return;
     }
-    if (dy < -80 || (g.vy < -0.9 && dy < -30)) { complete(); learn(); return; }
-    if (dy > 0 && chosen >= 0) { postpone(S.current.slots[chosen]); learn(); }
+    if (cancelled || g.axis) return;
+    // A tap.
+    if (st.mode === 'field' && g.knot) { openEntry(g.knot); learn(); return; }
+    if (st.mode === 'detail') {
+      const sat = cloud.satAt(g.x, g.y);
+      if (sat) { const sub = st.open?.subs.find((s) => s.id === sat.id); if (sub) toggleStep(sub); return; }
+      const d = cloud.dframe;
+      if (Math.abs(g.x - d.cx) > d.side / 2 || Math.abs(g.y - d.cy) > d.side / 2) closeEntry();
+    }
   };
 
   /* --------------------------------- keys --------------------------------- */
 
+  const toastRef = useRef(null);
+  toastRef.current = toast;
+
   useEffect(() => {
     const onKey = (e) => {
-      const typing = e.target instanceof HTMLInputElement;
+      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
       const st = S.current;
       if (e.key === 'Escape') {
-        if (typing) { if (st.text) setText(''); else e.target.blur(); return; }
-        if (st.mode === 'later') { setMode('focus'); setSlot(-1); engine.current.setOffset(0, 0); return; }
+        if (typing) { if (e.target === inputRef.current && st.text) setText(''); else e.target.blur(); return; }
+        if (st.mode === 'detail') { closeEntry(); return; }
         onExit?.();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); toastRef.current?.undo?.(); setToast(null); return; }
-      if (typing) return;
-      if (st.mode === 'later') {
-        if (e.key === 'ArrowDown') { e.preventDefault(); setSlot((s) => Math.min(st.slots.length - 1, s + 1)); return; }
-        if (e.key === 'ArrowUp') { e.preventDefault(); setSlot((s) => { if (s <= 0) { setMode('focus'); engine.current.setOffset(0, 0); return -1; } return s - 1; }); return; }
-        if (e.key === 'Enter') { e.preventDefault(); const choice = st.slots[st.slot]; setMode('focus'); setSlot(-1); engine.current.setOffset(0, 0); postpone(choice); return; }
-        return;
-      }
-      if (e.key === 'ArrowRight') { e.preventDefault(); step(1); return; }
-      if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); return; }
-      if (e.key === 'ArrowUp') { e.preventDefault(); complete(); return; }
-      if (e.key === 'ArrowDown' && st.focus) { e.preventDefault(); const b = engine.current.bbox; setMode('later'); setSlot(1); engine.current.setOffset(b ? -Math.max(0, b.x1 - (st.size.w - 250)) : 0, 40); return; }
+      if (typing || st.mode !== 'field') return;
       if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) inputRef.current?.focus();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [complete, onExit, postpone, step]);
-
-  const toastRef = useRef(null);
-  toastRef.current = toast;
+  }, [closeEntry, onExit]);
 
   /* -------------------------------- layout -------------------------------- */
 
-  const i = focus ? model.entries.findIndex((e) => e.id === focus.id) : -1;
-  const showHints = learned < 4;
-  const quiet = mode !== 'focus';
-  const rimLabels = mode === 'look' && engine.current ? model.cases.map((c) => { const [x, y] = engine.current.polar(c.angle, 1.05); return { ...c, x, y, right: Math.cos((c.angle * Math.PI) / 180) >= 0 }; }) : [];
-  const rulerX = size.w - 200;
-  const rulerTop = Math.max(96, (bbox ? (bbox.y0 + bbox.y1) / 2 : size.h / 2) - 40);
-  const rulerStep = Math.max(30, Math.min(56, (size.h - rulerTop - 150) / slots.length));
+  const cloud = engine.current;
+  const ready = !!cloud && size.w > 0 && plotted > 0;
+  const field = ready ? fieldFrame() : null;
+  const inField = mode === 'field' || mode === 'look' || mode === 'drag';
+  const nowMs = Date.now();
+
+  // Tracker names, kept from landing on top of one another.
+  const trackLabels = useMemo(() => {
+    if (!ready) return [];
+    const placed = [];
+    const items = tracked.map((e) => {
+      const [x, y] = cloud.knotOf(e.id);
+      const s = cloud.trackSize(e.id);
+      // Names lean away from the middle, unless that runs them off the screen.
+      const tw = 10 * Math.min(30, e.title.length + 4);
+      let right = x >= cloud.cx - 4;
+      if (right && x + s / 2 + 34 + tw > size.w - 12) right = false;
+      else if (!right && x - s / 2 - 34 - tw < 12) right = true;
+      return { e, x, s, right, ax: right ? x + s / 2 + 34 : x - s / 2 - 34, top: y - s / 2 - 25, top0: y - s / 2 - 25, num: model.entries.indexOf(e) + 1 };
+    }).sort((a, b) => a.top - b.top);
+    const boxes = tracked.map((e) => { const [x, y] = cloud.knotOf(e.id); const s = cloud.trackSize(e.id); return { id: e.id, x0: x - s / 2 - 8, x1: x + s / 2 + 8, y0: y - s / 2, y1: y + s / 2 }; });
+    // Each name tries a few places (either side, nudged up or down) and takes the
+    // one that covers no other name, no other bracket and stays on the screen.
+    for (const it of items) {
+      const tw = 10 * Math.min(30, it.e.title.length + 4);
+      let best = null;
+      for (const right of [it.right, !it.right]) {
+        for (const dy of [0, 40, -40, 80, -80, 120]) {
+          const top = it.top0 + dy;
+          const base = right ? it.x + it.s / 2 + 34 : it.x - it.s / 2 - 34;
+          let ax = base;
+          for (const b of boxes) {
+            if (b.id === it.e.id || b.y1 < top || b.y0 > top + 34) continue;
+            const x0 = right ? ax : ax - tw, x1 = right ? ax + tw : ax;
+            if (x0 < b.x1 && x1 > b.x0) ax = right ? b.x1 + 4 : b.x0 - 4;
+          }
+          const x0 = right ? ax : ax - tw, x1 = right ? ax + tw : ax;
+          let cost = Math.abs(dy) * 0.6 + Math.abs(ax - base) * 0.3 + (right === it.right ? 0 : 30);
+          if (x0 < 12 || x1 > size.w - 12) cost += 1000;
+          if (top < 70) cost += 1000;
+          for (const p of placed) if (x0 < p.x1 && x1 > p.x0 && top < p.top + 38 && top + 38 > p.top) cost += 500;
+          if (!best || cost < best.cost) best = { cost, right, ax, base, top, x0, x1 };
+        }
+      }
+      it.right = best.right; it.ax = best.ax; it.ax0 = best.base; it.top = best.top; it.x0 = best.x0; it.x1 = best.x1;
+      placed.push(it);
+    }
+    return items;
+  }, [ready, tracked, plotted, model]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!cloud) return;
+    cloud.labelDy = new Map(trackLabels.map((t) => [t.e.id, t.top - t.top0]));
+    cloud.labelSide = new Map(trackLabels.map((t) => [t.e.id, t.right]));
+    cloud.labelDx = new Map(trackLabels.map((t) => [t.e.id, Math.abs(t.ax - t.ax0)]));
+  }, [trackLabels, cloud]);
+
+  // Ring names step aside for trackers' names.
+  const clearOfTracks = (x, y, w) => !trackLabels.some((t) => {
+    const tw = 10 * Math.max(t.e.title.length + 4, 22);
+    const x0 = t.right ? t.ax : t.ax - tw, x1 = t.right ? t.ax + tw : t.ax;
+    return x < x1 && x + w > x0 && y < t.top + 40 && y + 16 > t.top;
+  });
+
+  const R = ready ? ruler() : null;
+  const dragEntry = mode === 'drag' && G.current?.knot ? G.current.knot : null;
 
   return (
     <div
       ref={rootRef}
-      className={`cd is-${mode}`}
+      className={`cd is-${mode}${cloud?.portrait ? ' is-portrait' : ''}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={(e) => endGesture(e)}
       onPointerCancel={(e) => endGesture(e, true)}
-      onContextMenu={(e) => { if (!e.target.closest('input')) e.preventDefault(); }}
+      onContextMenu={(e) => { if (!e.target.closest('input, textarea')) e.preventDefault(); }}
     >
       <canvas ref={canvasRef} className="cd-canvas" aria-hidden="true" />
-      <div className="cd-vignette" aria-hidden="true" />
 
-      <button type="button" className="cd-ui cd-brand" onClick={onExit} title="Back to the app (Esc)">
+      <button type="button" className="cd-ui cd-brand" onClick={onExit} title="Back to the app">
         <span aria-hidden="true">←</span> CASE FILE
       </button>
       <div className="cd-l cd-count" role="status">
-        {model.forToday} FOR TODAY &nbsp;·&nbsp; {model.entries.length} OPEN
+        <span className="cd-bright">{model.entries.length}</span> OPEN &nbsp;·&nbsp;
+        <span className={model.late ? 'cd-late' : undefined}>{model.late} LATE</span> &nbsp;·&nbsp;
+        {model.high} HIGH &nbsp;·&nbsp; {model.forToday} FOR TODAY
       </div>
 
-      {/* The entry in front, said in words around its points. */}
-      {focus && bbox ? (
-        <>
-          <h1 className="cd-sr">{focus.title}</h1>
-          <div className={`cd-ui cd-readout${quiet ? ' is-quiet' : ''}`} style={{ top: bbox.y0 - 58 }}>
-            <span className="cd-dot" style={{ background: focus.color }} />
-            {focus.caseName.toUpperCase()}
-            {focus.projectName !== focus.caseName ? <span className="cd-dim">&nbsp;/ {focus.projectName.toUpperCase()}</span> : null}
-            &nbsp;·&nbsp;
-            <span className={focus.dayDiff != null && focus.dayDiff < 0 ? 'cd-late' : undefined}>{dueText(focus, now)}</span>
-            {focus.priority === 'high' ? <>&nbsp;·&nbsp;HIGH</> : null}
-            {focus.steps ? <>&nbsp;·&nbsp;{focus.stepsDone}/{focus.steps} STEPS</> : null}
-            &nbsp;·&nbsp;
-            <button type="button" className="cd-link" onClick={() => onOpenCase?.(focus.projectId)}>OPEN ↗</button>
-          </div>
-          <div className={`cd-l cd-dim cd-index${quiet ? ' is-quiet' : ''}`} style={{ top: bbox.y1 + 30 }}>
-            {i + 1} &nbsp;/&nbsp; {model.entries.length}
-          </div>
-          {showHints ? (
-            <>
-              <div className={`cd-l cd-dim cd-hint${quiet ? ' is-quiet' : ''}`} style={{ top: bbox.y0 - 116 }}>↑ &nbsp;FLICK UP · DONE</div>
-              <div className={`cd-l cd-dim cd-hint${quiet ? ' is-quiet' : ''}`} style={{ top: bbox.y1 + 64 }}>↓ &nbsp;DRAG DOWN · LATER &nbsp;&nbsp;·&nbsp;&nbsp; HOLD THE CLOUD · LOOK</div>
-            </>
-          ) : null}
-          <button type="button" className={`cd-ui cd-l cd-dim cd-side is-left${quiet ? ' is-quiet' : ''}`} style={{ top: (bbox.y0 + bbox.y1) / 2 - 7 }} onClick={() => step(-1)}>← &nbsp;BACK</button>
-          <button type="button" className={`cd-ui cd-l cd-dim cd-side is-right${quiet ? ' is-quiet' : ''}`} style={{ top: (bbox.y0 + bbox.y1) / 2 - 7 }} onClick={() => step(1)}>NEXT &nbsp;→</button>
-        </>
-      ) : null}
-      {!focus && bbox ? <div className="cd-l cd-dim cd-index" style={{ top: bbox.y1 + 30 }}>NOTHING OPEN · WRITE SOMETHING BELOW</div> : null}
-
-      {mode === 'drag' && upReady ? <div className="cd-l cd-bright cd-hint" style={{ top: 120 }}>LET GO · DONE</div> : null}
-
-      {/* The ruler of days, while dragging down. */}
-      {mode === 'later' && focus ? (
-        <div className="cd-ruler" style={{ left: rulerX, top: rulerTop }}>
-          <div className="cd-l cd-was">WAS {dueText(focus, now).replace(/^DUE /, '')}</div>
-          <div className="cd-ruler__line" style={{ height: rulerStep * (slots.length - 1) + 40 }} />
-          {slots.map((s, k) => (
-            <div key={s.label} className={`cd-l cd-slot${k === slot ? ' is-on' : ''}`} style={{ top: 20 + k * rulerStep }}>
-              <span className="cd-slot__tick" />
-              {s.label}
-            </div>
-          ))}
-          <div className="cd-l cd-letgo" style={{ top: 20 + (slots.length - 1) * rulerStep + 40 }}>
-            {slot >= 0 ? `LET GO · ${slots[slot].label}` : 'KEEP GOING DOWN'}
-          </div>
+      {/* The field's readouts. */}
+      {ready && inField ? (
+        <div className="cd-fieldmarks" aria-hidden="true">
+          <div className="cd-l cd-dim" style={{ left: field.x0, top: field.y0 - 32 }}>FIELD · CLOSER IS SOONER</div>
+          <div className="cd-l cd-dim" style={{ right: size.w - field.x1, top: field.y0 - 32 }}>EDGE · {Math.round(EDGE_DAYS / 7)} WEEKS</div>
+          <div className="cd-l cd-dim" style={{ right: size.w - field.x1, top: field.y1 + 18 }}>{new Date(now).toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short' }).toUpperCase()}</div>
+          <div className="cd-l cd-bright cd-center" style={{ left: cloud.cx - 50, top: cloud.cy + 12 }}>NOW</div>
+          {rings ? RINGS.map((r, k) => {
+            const rr = (cloud.ringRn[k] || 0) * cloud.R;
+            // The first of a few angles where the name does not sit on a tracker's.
+            const a = [-0.98, -2.16, 0.98, 2.16].find((t) => clearOfTracks(cloud.cx + Math.cos(t) * rr + 6, cloud.cy + Math.sin(t) * rr - 16, r.label.length * 10)) ?? -0.98;
+            return <div key={r.label} className="cd-l cd-dim cd-ring" style={{ left: cloud.cx + Math.cos(a) * rr + 6, top: cloud.cy + Math.sin(a) * rr - 16 }}>{r.label}</div>;
+          }) : null}
+          {model.cases.map((c) => {
+            const [x, y] = cloud.polar(c.angle, 0.99);
+            const tw = 10 * c.name.length + 16;
+            let right = Math.cos((c.angle * Math.PI) / 180) >= 0;
+            if (right && x + 8 + tw > size.w - 12) right = false;
+            else if (!right && x - 8 - tw < 12) right = true;
+            return (
+              <div key={c.id} className="cd-l cd-rim" style={right ? { left: x + 8, top: y - 7 } : { right: size.w - x + 8, top: y - 7 }}>
+                <span className="cd-dot" style={{ background: c.color }} />{c.name.toUpperCase()}
+              </div>
+            );
+          })}
         </div>
       ) : null}
 
-      {/* The lens: names only for what is under the finger. */}
-      {mode === 'look' ? (
-        <>
-          {lensItems.map((it) => (
-            <div key={it.id} className="cd-tag" style={{ left: it.x + it.s / 2 + 10, top: it.top }}>
-              <div className="cd-l cd-bright">{short(it.title.toUpperCase(), 36)}</div>
-              <div className={`cd-l${it.late ? ' cd-late' : ''}`}>{it.due}</div>
+      {/* Trackers' names. */}
+      {ready && (mode === 'field' || mode === 'look') ? trackLabels.map((t) => (
+        <button
+          type="button"
+          key={t.e.id}
+          className={`cd-ui cd-tag is-track${t.right ? '' : ' is-left'}${mode === 'look' ? ' is-faded' : ''}`}
+          style={t.right ? { left: t.ax, top: t.top } : { right: size.w - t.ax, top: t.top }}
+          onClick={() => openEntry(t.e)}
+        >
+          <div className="cd-l cd-bright">{pad2(t.num)} &nbsp;{short(t.e.title.toUpperCase(), 26)}</div>
+          <div className={`cd-l${t.e.dayDiff != null && t.e.dayDiff < 0 ? ' cd-late' : ''}`}>{offsetText(t.e, nowMs)} &nbsp;·&nbsp; {t.e.caseName.toUpperCase()}</div>
+        </button>
+      )) : null}
+
+      {/* The lens. */}
+      {mode === 'look' ? lensItems.map((it) => (
+        <div key={it.id} className="cd-tag" style={{ left: it.x + it.s / 2 + 10, top: it.top }}>
+          <div className="cd-l cd-bright">{short(it.title.toUpperCase(), 34)}</div>
+          <div className={`cd-l${it.late ? ' cd-late' : ''}`}>{it.when}</div>
+        </div>
+      )) : null}
+
+      {/* The ruler of days, while a cloud is dragged. */}
+      {mode === 'drag' && R && dragEntry ? (
+        <div className="cd-ruler" style={{ left: R.x, top: 0 }}>
+          <div className="cd-l cd-was" style={{ top: R.top - 40 }}>{short(dragEntry.title.toUpperCase(), 22)} · WAS {dragEntry.due == null ? 'NO DATE' : dayLabel(dragEntry.due)}</div>
+          <div className="cd-ruler__line" style={{ top: R.top - 8, height: R.gap * (slots.length - 1) + 16 }} />
+          {slots.map((s, k) => (
+            <div key={s.label} className={`cd-l cd-slot${k === slot ? ' is-on' : ''}`} style={{ top: R.rows[k] }}>
+              <span className="cd-slot__tick" />{s.label}
             </div>
           ))}
-          {rimLabels.map((c) => (
-            <div key={c.id} className="cd-l cd-dim cd-rim" style={c.right ? { left: c.x + 6, top: c.y - 7 } : { right: size.w - c.x + 6, top: c.y - 7 }}>
-              <span className="cd-dot" style={{ background: c.color }} />{c.name.toUpperCase()}
-            </div>
-          ))}
-          {engine.current ? <div className="cd-l cd-bright cd-now" style={{ left: engine.current.cx - 40, top: engine.current.cy + 34 }}>NOW</div> : null}
-          <div className="cd-l cd-dim cd-foot">CLOSER TO THE MIDDLE · SOONER &nbsp;&nbsp;·&nbsp;&nbsp; DIRECTION · CASE &nbsp;&nbsp;·&nbsp;&nbsp; LIFT ON ONE TO PICK IT</div>
-        </>
+        </div>
       ) : null}
 
       {landed ? (
@@ -475,41 +518,216 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
           <div className="cd-l">{landed.text.toUpperCase()}</div>
         </div>
       ) : null}
+      {preview && preview.caseId && mode === 'field' && ready ? (() => {
+        const [x, y] = landingOf(preview);
+        return (
+          <div className="cd-tag is-ghost" style={{ left: x + 28, top: y - 44 }}>
+            <div className="cd-l cd-bright">WILL LAND HERE</div>
+            <div className="cd-l">{preview.caseName.toUpperCase()} · {preview.due != null ? dayLabel(preview.due) : 'NO DATE'}</div>
+          </div>
+        );
+      })() : null}
 
       {/* The one line. */}
-      <form className={`cd-ui cd-write${quiet ? ' is-quiet' : ''}`} onSubmit={submit}>
-        <input
-          ref={inputRef}
-          className="cd-input"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="write something"
-          aria-label="New entry"
-          enterKeyHint="done"
-          autoComplete="off"
-          spellCheck="false"
-        />
-        <span ref={mirrorRef} className="cd-mirror" aria-hidden="true">{text}</span>
-        {preview ? (
-          <div className="cd-read">
-            <span className="cd-l cd-dim">READ AS</span>
-            <span className="cd-l cd-bright"><span className="cd-dot" style={{ background: preview.color }} />{preview.caseName.toUpperCase()}{preview.caseWhy ? <span className="cd-dim"> · FROM {preview.caseWhy.toUpperCase()}</span> : null}</span>
-            <span className="cd-l cd-bright">{preview.due != null ? dueText({ due: preview.due, dayDiff: Math.round((startOfDay(preview.due) - startOfDay(now)) / DAY) }, now).replace(/^DUE /, '') : 'NO DATE'}{preview.dueWhy ? <span className="cd-dim"> · FROM {preview.dueWhy.toUpperCase()}</span> : null}</span>
-            {preview.priority === 'high' ? <span className="cd-l cd-bright">HIGH</span> : null}
-            <span className="cd-l cd-dim">RETURN TO KEEP</span>
+      {inField ? (
+        <form ref={writeRef} className="cd-ui cd-write" onSubmit={submit}>
+          <div className={`cd-write__read${preview ? ' is-on' : ''}`}>
+            {preview ? (
+              <>
+                <div><span className="cd-l cd-dim">CASE</span><span className="cd-l cd-bright"><span className="cd-dot" style={{ background: preview.color }} />{preview.caseName.toUpperCase()}</span><span className="cd-l cd-dim">{preview.caseWhy ? `FROM “${preview.caseWhy.toUpperCase()}”` : '#NAME TO CHOOSE'}</span></div>
+                <div><span className="cd-l cd-dim">DUE</span><span className="cd-l cd-bright">{preview.due != null ? dueText({ due: preview.due, dayDiff: dd(preview.due, now) }, now).replace(/^DUE /, '') : 'NO DATE'}</span><span className="cd-l cd-dim">{preview.dueWhy ? `FROM “${preview.dueWhy.toUpperCase()}”` : 'FRIDAY · DEC 12 · IN 3 DAYS'}</span></div>
+                <div><span className="cd-l cd-dim">PRIORITY</span><span className="cd-l cd-bright">{preview.priority === 'high' ? 'HIGH' : 'NORMAL'}</span><span className="cd-l cd-dim">“!” FOR HIGH</span></div>
+              </>
+            ) : null}
           </div>
-        ) : null}
-      </form>
+          <label className="cd-write__field">
+            <span className="cd-l cd-write__tag">NEW</span>
+            <input
+              ref={inputRef}
+              className="cd-input"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="type an entry, the case and the day are read from it"
+              aria-label="New entry"
+              enterKeyHint="done"
+              autoComplete="off"
+              spellCheck="false"
+            />
+            <span className={`cd-l cd-write__key${preview ? ' is-on' : ''}`}>↵ KEEP</span>
+          </label>
+        </form>
+      ) : null}
 
-      {/* Today's record, and the undo line. */}
-      <div className={`cd-ui cd-l cd-foot${toast ? ' cd-bright' : ''}${toast?.error ? ' cd-late' : ''}`} role="status" style={mode === 'look' ? { display: 'none' } : undefined}>
+      {inField ? (
+        <div className="cd-ui cd-controls">
+          <div className="cd-toggles">
+            <span className="cd-l cd-dim">TRACK</span>
+            {['high', 'all', 'off'].map((v) => (
+              <button key={v} type="button" className={`cd-l cd-toggle${track === v ? ' is-on' : ''}`} onClick={() => { setTrack(v); writeStr(TRACK_KEY, v); }}>{v.toUpperCase()}</button>
+            ))}
+          </div>
+          <div className="cd-toggles">
+            <span className="cd-l cd-dim">RINGS</span>
+            {[true, false].map((v) => (
+              <button key={String(v)} type="button" className={`cd-l cd-toggle${rings === v ? ' is-on' : ''}`} onClick={() => { setRings(v); writeStr(RINGS_KEY, v ? 'on' : 'off'); }}>{v ? 'ON' : 'OFF'}</button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {/* An entry, opened. */}
+      {mode === 'detail' && open && layout ? (
+        <>
+          {layout.sats.map((s, k) => {
+            const sub = open.subs.find((x) => x.id === s.id);
+            if (!sub) return null;
+            const right = s.right;
+            return (
+              <button
+                type="button"
+                key={s.id}
+                className={`cd-ui cd-tag is-step${right ? '' : ' is-left'}`}
+                style={right ? { left: s.x + s.s / 2 + 32, top: s.y - s.s / 2 - 23 } : { right: size.w - (s.x - s.s / 2 - 32), top: s.y - s.s / 2 - 23 }}
+                onClick={() => toggleStep(sub)}
+                aria-pressed={sub.completed}
+              >
+                <div className={`cd-l ${sub.completed ? 'cd-dim' : 'cd-bright'}`}>{pad2(k + 1)} &nbsp;{sub.completed ? '✓ ' : ''}{short(sub.title.toUpperCase(), 26)}</div>
+                <div className="cd-l cd-dim">{sub.completed ? 'DONE · TAP TO UNDO' : 'TAP TO TICK'}</div>
+              </button>
+            );
+          })}
+          {!layout.sats.length ? <div className="cd-l cd-dim cd-nosteps" style={{ left: layout.cx - 160, top: layout.cy + layout.rd * 1.4 }}>NO STEPS YET · ADD ONE {cloud?.portrait ? 'BELOW' : 'ON THE RIGHT'}</div> : null}
+          <Panel
+            key={open.id}
+            entry={open}
+            now={now}
+            index={model.entries.indexOf(open) + 1}
+            total={model.entries.length}
+            style={cloud.portrait ? { left: 40, right: 40, top: cloud.panelTop, bottom: 44 } : { right: 40, width: cloud.panelW, top: Math.max(90, cloud.dframe.cy - cloud.dframe.side / 2), bottom: 40 }}
+            onClose={closeEntry}
+            onDone={() => complete(open)}
+            onRedate={(due, label) => redate(open, due, label)}
+            onPriority={(p) => setPriority(open, p)}
+            onRename={(t) => rename(open, t)}
+            onAddStep={(t) => addStep(open, t)}
+            onOpenCase={() => onOpenCase?.(open.projectId)}
+          />
+        </>
+      ) : null}
+
+      {/* Status: the undo line, or what the hands can do. */}
+      <div className={`cd-ui cd-l cd-status${toast ? ' cd-bright' : ' cd-dim'}${toast?.error ? ' cd-late' : ''}`} role="status">
         {toast ? (
-          <>
-            {toast.text}
-            {toast.undo ? <>&nbsp;&nbsp;·&nbsp;&nbsp;<button type="button" className="cd-link" onClick={() => { toast.undo(); setToast(null); }}>UNDO</button></> : null}
-          </>
-        ) : `${doneToday} DONE TODAY`}
+          <>{toast.text}{toast.undo ? <>&nbsp;&nbsp;·&nbsp;&nbsp;<button type="button" className="cd-link" onClick={() => { toast.undo(); setToast(null); }}>UNDO</button></> : null}</>
+        ) : mode === 'detail' ? 'TAP A STEP TO TICK IT · TAP OUTSIDE THE FRAME OR ESC TO GO BACK'
+          : learned < 5 ? 'TAP A CLOUD TO OPEN · DRAG ONE ONTO A DAY · HOLD STILL TO LOOK' : ''}
       </div>
     </div>
+  );
+}
+
+/* --------------------------------- the panel -------------------------------- */
+
+const SLIDER_DAYS = 21;
+
+function Panel({ entry, now, index, total, style, onClose, onDone, onRedate, onPriority, onRename, onAddStep, onOpenCase }) {
+  const [title, setTitle] = useState(entry.title);
+  useEffect(() => setTitle(entry.title), [entry.title]);
+  const [step, setStep] = useState('');
+  const [drag, setDrag] = useState(null);          // day offset (0..SLIDER_DAYS) or 'none' while dragging
+  const trackRef = useRef(null);
+  const today = startOfDay(now);
+  const cur = entry.due == null ? 'none' : Math.max(0, Math.min(SLIDER_DAYS, Math.round((startOfDay(entry.due) - today) / DAY)));
+  const shown = drag ?? cur;
+  const late = entry.dayDiff != null && entry.dayDiff < 0;
+
+  const dayAt = (clientX) => {
+    const r = trackRef.current.getBoundingClientRect();
+    const t = (clientX - r.left) / r.width;
+    if (t > 1.04) return 'none';
+    return Math.max(0, Math.min(SLIDER_DAYS, Math.round(t * SLIDER_DAYS)));
+  };
+  const labelFor = (v) => (v === 'none' ? 'NO DATE' : v === 0 ? 'TODAY' : v === 1 ? 'TOMORROW' : dayLabel(today + v * DAY + DAY / 2));
+  const commit = (v) => onRedate(v === 'none' ? null : noonOf(today + v * DAY + DAY / 2), labelFor(v));
+
+  return (
+    <aside className="cd-ui cd-panel" style={style} aria-label="Entry">
+      <div className="cd-panel__top">
+        <button type="button" className="cd-l cd-bright cd-link" onClick={onClose}>← CLOUD</button>
+        <span className="cd-l cd-dim">{pad2(index)} / {pad2(total)}</span>
+      </div>
+      <div className="cd-l"><span className="cd-dot" style={{ background: entry.color }} />{entry.caseName.toUpperCase()}{entry.projectName !== entry.caseName ? <span className="cd-dim"> / {entry.projectName.toUpperCase()}</span> : null}</div>
+      <textarea
+        className="cd-title"
+        value={title}
+        rows={2}
+        onChange={(e) => setTitle(e.target.value.replace(/\n/g, ' '))}
+        onBlur={() => onRename(title)}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }}
+        aria-label="Title"
+        spellCheck="false"
+      />
+      <div className="cd-l cd-dim">{agoText(entry.createdAt, now)}{entry.steps ? ` · ${entry.stepsDone} / ${entry.steps} STEPS` : ''}</div>
+
+      <div className="cd-panel__block">
+        <div className="cd-l cd-dim">DUE</div>
+        <div className="cd-due">
+          <span className="cd-due__big">{shown === 'none' ? 'No date' : new Date(today + shown * DAY + DAY / 2).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}</span>
+          <span className={`cd-l${late && drag == null ? ' cd-late' : ''}`}>{drag != null ? labelFor(drag) : offsetText(entry, Date.now())}</span>
+        </div>
+        <div
+          ref={trackRef}
+          className="cd-slider"
+          onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); setDrag(dayAt(e.clientX)); }}
+          onPointerMove={(e) => { if (drag != null) { const v = dayAt(e.clientX); if (v !== drag) { setDrag(v); buzz(3); } } }}
+          onPointerUp={() => { if (drag != null) { const v = drag; setDrag(null); if (v !== cur) commit(v); } }}
+          onPointerCancel={() => setDrag(null)}
+          role="slider"
+          aria-label="Due date"
+          aria-valuemin={0}
+          aria-valuemax={SLIDER_DAYS}
+          aria-valuenow={shown === 'none' ? SLIDER_DAYS : shown}
+          aria-valuetext={labelFor(shown)}
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const base = cur === 'none' ? SLIDER_DAYS : cur;
+            commit(Math.max(0, Math.min(SLIDER_DAYS, base + (e.key === 'ArrowRight' ? 1 : -1))));
+          }}
+        >
+          <div className="cd-slider__line" />
+          {Array.from({ length: SLIDER_DAYS + 1 }, (_, k) => <span key={k} className={`cd-slider__tick${k % 7 === 0 ? ' is-major' : ''}`} style={{ left: `${(k / SLIDER_DAYS) * 100}%` }} />)}
+          <span className="cd-slider__none" />
+          <span className="cd-slider__dot" style={{ left: shown === 'none' ? 'calc(100% + 18px)' : `${(shown / SLIDER_DAYS) * 100}%` }} />
+        </div>
+        <div className="cd-slider__ends"><span className="cd-l cd-dim">TODAY</span><span className="cd-l cd-dim">+3 WEEKS</span><span className="cd-l cd-dim">NONE</span></div>
+      </div>
+
+      <div className="cd-panel__block">
+        <div className="cd-l cd-dim">PRIORITY</div>
+        <div className="cd-toggles">
+          {['low', 'normal', 'high'].map((p) => (
+            <button key={p} type="button" className={`cd-l cd-toggle${entry.priority === p ? ' is-on' : ''}`} onClick={() => onPriority(p)}>{p.toUpperCase()}</button>
+          ))}
+        </div>
+      </div>
+
+      <div className="cd-panel__block">
+        <div className="cd-l cd-dim">STEPS{entry.steps ? ` · ${entry.stepsDone} OF ${entry.steps} DONE` : ''}</div>
+        <form
+          className="cd-write__field is-small"
+          onSubmit={async (e) => { e.preventDefault(); const t = step; if (!t.trim()) return; setStep(''); if (!(await onAddStep(t))) setStep((cur) => cur || t); }}
+        >
+          <span className="cd-l cd-write__tag">+</span>
+          <input className="cd-input" value={step} onChange={(e) => setStep(e.target.value)} placeholder="add a step" aria-label="Add a step" enterKeyHint="done" autoComplete="off" />
+        </form>
+      </div>
+
+      <div className="cd-panel__actions">
+        <button type="button" className="cd-l cd-bright cd-link" onClick={onDone}>MARK DONE</button>
+        <button type="button" className="cd-l cd-link" onClick={onOpenCase}>OPEN CASE ↗</button>
+      </div>
+    </aside>
   );
 }

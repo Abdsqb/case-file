@@ -49,6 +49,19 @@ export function dueText(entry, now) {
 }
 
 /**
+ * How far out from now an entry sits, 0 the middle and 1 the frame's edge.
+ * Late entries crowd the hot middle; the rest spread by the square root of
+ * the time left, so this week has room and next month still fits.
+ */
+export function rnFor(due, now, dayDiff) {
+  const dd = dayDiff ?? Math.round((startOfDay(due) - startOfDay(now)) / DAY);
+  if (dd < 0) return 0.05 + Math.min(0.06, -dd * 0.012);
+  return Math.min(0.92, 0.17 + 0.165 * Math.sqrt(Math.max(0, (due - now) / DAY) + 0.15));
+}
+/** The days, from now, that the frame's edge stands for. */
+export const EDGE_DAYS = Math.round(((0.92 - 0.17) / 0.165) ** 2 - 0.15);
+
+/**
  * → { cases: [{ id, name, color, angle }], entries: [...queue order], forToday }
  * `overrides` is what this screen has changed and the server has not yet
  * sent back: { [taskId]: { completed?, dueDate? } }.
@@ -75,20 +88,20 @@ export function buildModel(projects, now, overrides = {}) {
       if (completed) continue;
       const due = toMs(o.dueDate !== undefined ? o.dueDate : t.dueDate);
       const dayDiff = due == null ? null : Math.round((startOfDay(due) - today) / DAY);
-      const subs = t.subtasks || [];
-      const title = String(t.title || '').trim() || 'Untitled';
+      const subs = (t.subtasks || []).map((s) => {
+        const so = overrides[s.id] || {};
+        return { id: s.id, title: String(so.title ?? s.title ?? '').trim() || 'Untitled', completed: so.completed !== undefined ? so.completed : !!s.completed };
+      });
+      const title = String(o.title ?? t.title ?? '').trim() || 'Untitled';
       const steps = subs.length;
       const stepsDone = subs.filter((s) => s.completed).length;
       // Distance out: late entries sit in the hot middle, the rest by time left.
-      let rn;
-      if (due == null) rn = 0.95 + hash01(`${t.id}r`) * 0.05;
-      else if (dayDiff < 0) rn = 0.05 + Math.min(0.06, -dayDiff * 0.012);
-      else rn = Math.min(0.92, 0.17 + 0.165 * Math.sqrt(Math.max(0, (due - now) / DAY) + 0.15));
+      const rn = due == null ? 0.94 + hash01(`${t.id}r`) * 0.04 : rnFor(due, now, dayDiff);
       const jitter = (hash01(t.id) - 0.5) * Math.min(sector * 0.55, 50);
       entries.push({
         id: t.id,
         title,
-        priority: t.priority || 'normal',
+        priority: o.priority ?? t.priority ?? 'normal',
         createdAt: toMs(t.createdAt) ?? 0,
         due,
         dayDiff,
@@ -99,6 +112,7 @@ export function buildModel(projects, now, overrides = {}) {
         projectName: p.name,
         steps,
         stepsDone,
+        subs,
         angle: kase.angle + jitter,
         rn,
         size: Math.min(220, 36 + Math.min(title.length, 80) * 1.1 + steps * 22),
@@ -117,7 +131,9 @@ export function buildModel(projects, now, overrides = {}) {
   });
 
   const forToday = entries.filter((e) => e.dayDiff != null && e.dayDiff <= 0).length;
-  return { cases, entries, forToday };
+  const late = entries.filter((e) => e.dayDiff != null && e.dayDiff < 0).length;
+  const high = entries.filter((e) => e.priority === 'high').length;
+  return { cases, entries, forToday, late, high };
 }
 
 /* ----------------------------- the later ruler ---------------------------- */

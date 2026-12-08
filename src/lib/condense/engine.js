@@ -1,28 +1,32 @@
 /**
  * engine.js — the cloud, drawn on a canvas.
  *
- * Three groups of points, each a set of typed arrays:
- *   cloud  the archive: grain, a lobe of haze per case, the hot core at now,
- *          and a knot per entry (bigger the more is written in it)
- *   title  the entry in front of you, condensed into its letters
- *   free   what is let go: a finished title's points falling to the floor,
- *          and a new sentence streaming into its place
- * Each point springs toward a home that drifts a little, so the cloud breathes
- * and anything moved arrives on its own curve. Nothing here knows React; the
- * screen calls the methods at the bottom.
+ * The field: a square frame with rulers and crosshairs; inside it the archive
+ * as one cloud of points. The middle is now, the distance out is time until
+ * due, the direction is the case. Every entry is a knot of points, bigger the
+ * more is written in it. Chosen entries carry trackers (corner brackets, a
+ * leader to their name, a line to the next one).
  *
- * Drawing is one path per opacity band (six of them), not a fill per point:
- * ~12k points cost a couple of milliseconds a frame.
+ * Opening an entry zooms the camera into its knot until it is a cloud of its
+ * own, with its steps as smaller clouds around it.
+ *
+ * Groups of points, each a set of typed arrays:
+ *   cloud   the archive (grain, a lobe of haze per case, the core, the knots)
+ *   detail  the opened entry and its steps
+ *   free    a new sentence streaming in, a finished entry breaking up
+ * Every point springs toward a home with damping set from its stiffness, so
+ * it arrives without overshooting (critically damped, near enough).
+ *
+ * Drawing is one path per opacity band, not a fill per point.
  */
 
 import { hash } from './model.js';
 
-const INK = [236, 236, 232];
+const INK = 'rgb(236,236,232)';
 const BG = '#050506';
 const LATE = '#FF5A4E';
-const SQ = 0.86;            // the cloud is a little wider than tall
-const TITLE_POOL = 7200;
-const FREE_CAP = 9000;
+const DETAIL_CAP = 3800;
+const FREE_CAP = 6000;
 const BANDS = 6;
 
 function rng(seed) {
@@ -30,13 +34,17 @@ function rng(seed) {
   return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 function gauss(r) { let u = 0, v = 0; while (!u) u = r(); while (!v) v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const lerp = (a, b, t) => a + (b - a) * t;
 
 function group(cap, extra = []) {
   const g = { n: 0, cap };
-  for (const k of ['x', 'y', 'vx', 'vy', 'hx', 'hy', 'a', 'k', 'ph', 'sz', 'm', ...extra]) g[k] = new Float32Array(cap);
+  for (const k of ['x', 'y', 'vx', 'vy', 'hx', 'hy', 'a', 'k', 'd', 'ph', 'sz', 'm', ...extra]) g[k] = new Float32Array(cap);
   g.band = new Uint8Array(cap);
   return g;
 }
+/* Damping that stops a spring of stiffness k without a bounce. */
+const dampFor = (k) => Math.max(0.3, 1 - 1.95 * Math.sqrt(k));
 
 export class Cloud {
   constructor(canvas) {
@@ -44,25 +52,29 @@ export class Cloud {
     this.ctx = canvas.getContext('2d', { alpha: false });
     this.w = 0; this.h = 0; this.dpr = 1;
     this.cloud = group(1, ['kind', 'ent']);
-    this.title = group(TITLE_POOL);
-    this.free = group(FREE_CAP, ['life', 'floor']);
+    this.detail = group(DETAIL_CAP, ['sat', 'tx', 'ty']);
+    this.free = group(FREE_CAP, ['life']);
     this.freeAt = 0;
-    this.titleN = 0;
     this.model = null;
-    this.pos = new Map();       // entry id → [x, y]
-    this.knotR = new Map();     // entry id → spread of its knot
+    this.pos = new Map();       // entry id → [x, y], field coordinates
+    this.knotR = new Map();
+    this.entIndex = new Map();  // entry id → index in model.entries
     this.lateIds = [];
-    // Smoothed state: dim of the cloud, the hole cut around the title, the lens.
-    this.dim = 0.46; this.dimT = 0.46;
-    this.hole = 1; this.holeT = 1;
+    this.tracked = [];          // entry ids, in the order their line runs
+    this.labelDy = new Map();   // id -> how far its name was pushed down to clear another
+    this.labelSide = new Map(); // id -> true when its name is on the right (set by the view, which knows the names' widths)
+    this.labelDx = new Map();   // id -> how far further out it was pushed to clear a bracket
+    this.rings = true;
+    this.ringRn = [];
+    // Camera: z 0 is the field, 1 is inside an opened entry.
+    this.z = 0; this.zT = 0; this.zFrom = 0; this.zAt = 0;
+    this.openId = null; this.sats = []; this.satDone = new Map();
+    this.cloudDim = 1; this.cloudDimT = 1;
     this.lens = { x: 0, y: 0, r: 130, on: 0, onT: 0 };
-    this.trackers = [];
-    this.offX = 0; this.offY = 0;
-    this.targets = null;        // Float32Array of x,y pairs for the title
-    this.bbox = null;
-    this.focusId = null;
+    this.lensTrack = [];
+    this.drag = null;           // { id, dx, dy, to: [x, y] | null }
+    this.ghost = null;          // { x, y, from: [x, y] }
     this.calm = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    this.floorCount = 0;
     this.raf = 0;
     this.t0 = performance.now();
     this.loop = this.loop.bind(this);
@@ -71,20 +83,53 @@ export class Cloud {
   start() { if (!this.raf) this.raf = requestAnimationFrame(this.loop); }
   stop() { cancelAnimationFrame(this.raf); this.raf = 0; }
 
+  /* --------------------------------- layout -------------------------------- */
+
   resize(w, h) {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     this.w = w; this.h = h; this.dpr = dpr;
     this.canvas.width = Math.round(w * dpr); this.canvas.height = Math.round(h * dpr);
     this.canvas.style.width = `${w}px`; this.canvas.style.height = `${h}px`;
-    this.cx = w / 2; this.cy = h * 0.5;
-    this.R = Math.min(w * 0.5, h * 0.6) * 0.88;
-    this.floorY = h - 58;
+    this.portrait = h > w * 1.1;
+    const top = this.portrait ? 110 : 92;
+    const bottom = this.portrait ? 250 : 200;   // room under the frame for the line and what it reads
+    const side = Math.max(240, Math.min(h - top - bottom, w - (this.portrait ? 80 : 360)));
+    // Centred in the room it has, so a tall screen does not leave a gap under it.
+    this.field = { cx: w / 2, cy: top + Math.max(side, h - top - bottom) / 2, side };
+    if (this.portrait) {
+      const s = Math.min(side * 0.62, h * 0.36);
+      this.panelTop = top + s + 40;
+      this.dframe = { cx: w / 2, cy: top + s / 2, side: s };
+    } else {
+      this.panelW = Math.max(340, Math.min(460, w * 0.34));
+      const room = w - this.panelW - 60;
+      const s = Math.min(side, room - 80);
+      this.dframe = { cx: 40 + room / 2, cy: this.field.cy, side: s };
+    }
+    this.cx = this.field.cx; this.cy = this.field.cy;
+    this.R = side * 0.47;
     if (this.model) this.setModel(this.model, { keep: false });
+    if (this.openId != null && this.openEntry && this.zT === 1) this.open(this.openEntry, { refresh: true });
   }
 
   polar(deg, rn) {
     const a = (deg * Math.PI) / 180;
-    return [this.cx + Math.cos(a) * rn * this.R, this.cy + Math.sin(a) * rn * this.R * SQ];
+    return [this.cx + Math.cos(a) * rn * this.R, this.cy + Math.sin(a) * rn * this.R];
+  }
+
+  /** The frame as it is drawn now (it moves when an entry is opened). */
+  frameNow() {
+    const e = ease(this.z), f = this.field, d = this.dframe;
+    return { cx: lerp(f.cx, d.cx, e), cy: lerp(f.cy, d.cy, e), side: lerp(f.side, d.side, e) };
+  }
+
+  /** Field coordinates → the screen, through the camera. */
+  cam(x, y) {
+    const e = ease(this.z);
+    if (e < 0.0005 || this.openId == null) return [x, y];
+    const [kx, ky] = this.pos.get(this.openId) || [this.cx, this.cy];
+    const zoom = 1 + 3.2 * e;
+    return [kx + (x - kx) * zoom + (this.dframe.cx - kx) * e, ky + (y - ky) * zoom + (this.dframe.cy - ky) * e];
   }
 
   /* -------------------------------- the cloud ------------------------------- */
@@ -100,220 +145,196 @@ export class Cloud {
     const scale = this.R / 400;
     const area = (this.w * this.h) / (1280 * 800);
 
-    // Knots get scaled down together if the archive is large.
     const want = model.entries.reduce((s, e) => s + e.size * 2.2, 0);
     const knotScale = want > 3600 ? 3600 / want : 1;
-    const hazeEach = Math.round(Math.min(1400, 4200 / Math.max(1, cases.length)));
-    const total = Math.round(700 * area) + hazeEach * cases.length + 600 + Math.ceil(want * knotScale) + model.entries.length + 8;
+    const hazeEach = Math.round(Math.min(1300, 4000 / Math.max(1, cases.length)));
+    const grain = Math.round(600 * area);
+    const total = grain + hazeEach * cases.length + 500 + Math.ceil(want * knotScale) + model.entries.length * 16 + 8;
     const g = group(total, ['kind', 'ent']);
     let i = 0;
     const put = (x, y, a, sz, k, kind, ent) => {
-      g.hx[i] = x; g.hy[i] = y; g.a[i] = a; g.sz[i] = sz; g.k[i] = k; g.kind[i] = kind; g.ent[i] = ent; g.ph[i] = r() * 6.283;
-      g.x[i] = first ? this.cx + (x - this.cx) * 0.05 : x; g.y[i] = first ? this.cy + (y - this.cy) * 0.05 : y;
+      g.hx[i] = x; g.hy[i] = y; g.a[i] = a; g.sz[i] = sz; g.k[i] = k; g.d[i] = dampFor(k); g.kind[i] = kind; g.ent[i] = ent; g.ph[i] = r() * 6.283;
+      g.x[i] = first ? this.cx + (x - this.cx) * 0.04 : x; g.y[i] = first ? this.cy + (y - this.cy) * 0.04 : y;
       i++;
     };
-    for (let j = 0, n = Math.round(700 * area); j < n; j++) put(r() * this.w, r() * this.h, 0.04 + r() * 0.1, 0.8 + r() * 0.6, 0.02, 0, -1);
+    for (let j = 0; j < grain; j++) put(r() * this.w, r() * this.h, 0.04 + r() * 0.09, 0.8 + r() * 0.6, 0.02, 0, -1);
     for (const c of cases) {
       for (let j = 0; j < hazeEach; j++) {
         const a = c.angle + gauss(r) * sector * 0.2;
-        const rn = 0.07 + Math.pow(r(), 0.8) * 0.95;
+        const rn = 0.07 + Math.pow(r(), 0.8) * 0.93;
         const [x, y] = this.polar(a, rn);
-        put(x, y, (0.22 + r() * 0.42) * (1.15 - rn * 0.95), 0.9 + r() * 0.9, 0.02 + r() * 0.02, 1, -1);
+        put(x, y, (0.2 + r() * 0.42) * (1.15 - rn * 0.95), 0.9 + r() * 0.9, 0.02 + r() * 0.02, 1, -1);
       }
     }
-    for (let j = 0; j < 600; j++) { const [x, y] = this.polar(r() * 360, Math.abs(gauss(r)) * 0.065); put(x, y, 0.35 + r() * 0.55, 0.9 + r() * 1, 0.04, 2, -1); }
+    for (let j = 0; j < 500; j++) { const [x, y] = this.polar(r() * 360, Math.abs(gauss(r)) * 0.06); put(x, y, 0.35 + r() * 0.55, 0.9 + r() * 1, 0.04, 2, -1); }
 
-    this.pos = new Map(); this.knotR = new Map(); this.lateIds = [];
+    this.pos = new Map(); this.knotR = new Map(); this.entIndex = new Map(); this.lateIds = [];
     const starts = new Map();
     model.entries.forEach((e, ei) => {
       const [kx, ky] = this.polar(e.angle, e.rn);
       this.pos.set(e.id, [kx, ky]);
+      this.entIndex.set(e.id, ei);
       if (e.dayDiff != null && e.dayDiff < 0) this.lateIds.push(e.id);
       const kr = rng(hash(e.id));
-      const n = Math.max(12, Math.round(e.size * 2.2 * knotScale));
+      const n = Math.max(14, Math.round(e.size * 2.2 * knotScale));
       const sg = (6 + Math.sqrt(e.size) * 0.95) * scale;
       this.knotR.set(e.id, sg);
       starts.set(e.id, [i, n]);
       for (let j = 0; j < n; j++) {
-        const dx = gauss(kr) * sg * 1.15, dy = gauss(kr) * sg;
+        const dx = gauss(kr) * sg * 1.1, dy = gauss(kr) * sg;
         const d = Math.hypot(dx, dy) / sg;
-        put(kx + dx, ky + dy, Math.max(0.08, (1.05 - d * 0.4) * (0.45 + kr() * 0.55)) * (e.due == null ? 0.6 : 1), 0.8 + kr() * 1.1, 0.03 + kr() * 0.04, 3, ei);
+        put(kx + dx, ky + dy, Math.max(0.08, (1.05 - d * 0.4) * (0.45 + kr() * 0.55)) * (e.due == null ? 0.6 : 1), 0.8 + kr() * 1.1, 0.025 + kr() * 0.03, 3, ei);
       }
-      put(kx, ky, 1, 3, 0.06, 4, ei);
+      put(kx, ky, 1, 3, 0.05, 4, ei);
     });
     g.n = i;
-    // Points of an entry that was already here glide from where they were.
     if (keep && !first) {
       for (const [id, [s, n]] of starts) {
         const o = oldStart.get(id);
         if (!o) continue;
         for (let j = 0; j < Math.min(n, o[1]); j++) { g.x[s + j] = old.x[o[0] + j]; g.y[s + j] = old.y[o[0] + j]; g.vx[s + j] = old.vx[o[0] + j]; g.vy[s + j] = old.vy[o[0] + j]; }
+        g.x[s + n] = old.x[o[0] + o[1]]; g.y[s + n] = old.y[o[0] + o[1]];
       }
-      const fixed = Math.min(old.n, g.n);
-      for (let j = 0; j < fixed && g.kind[j] < 3 && old.kind[j] === g.kind[j]; j++) { g.x[j] = old.x[j]; g.y[j] = old.y[j]; }
+      for (let j = 0; j < Math.min(old.n, g.n) && g.kind[j] < 3 && old.kind[j] === g.kind[j]; j++) { g.x[j] = old.x[j]; g.y[j] = old.y[j]; }
     }
     this.entStart = starts;
     this.cloud = g;
   }
 
   knotOf(id) { return this.pos.get(id) || [this.cx, this.cy]; }
+  /** Where an entry's knot is drawn right now (it moves when dragged or re-dated). */
+  nodeOf(id) {
+    const s = this.entStart?.get(id);
+    if (!s) return this.knotOf(id);
+    const i = s[0] + s[1];
+    return [this.cloud.x[i], this.cloud.y[i]];
+  }
+  trackSize(id) { return Math.max(26, Math.min(50, (this.knotR.get(id) || 10) * 2.8)); }
 
-  /** Entries within r of a point, nearest first. */
+  /** The entry whose knot is under a point on the field, if any. */
+  knotAt(x, y) {
+    let best = null, bd = Infinity;
+    for (const e of this.model?.entries || []) {
+      const [ex, ey] = this.pos.get(e.id);
+      const d = Math.hypot(ex - x, ey - y);
+      const reach = Math.max(30, (this.knotR.get(e.id) || 10) * 1.8);
+      if (d < reach && d < bd) { bd = d; best = e; }
+    }
+    return best;
+  }
+
   near(x, y, r) {
     const out = [];
     for (const e of this.model?.entries || []) { const [ex, ey] = this.pos.get(e.id); const d = Math.hypot(ex - x, ey - y); if (d <= r) out.push({ e, d, x: ex, y: ey }); }
     return out.sort((a, b) => a.d - b.d);
   }
 
-  /* -------------------------------- the title ------------------------------- */
-
-  /** Lays the text out in points; → the box it fills. */
-  layoutTitle(text) {
-    const w = this.w, h = this.h;
-    const maxW = Math.min(w * 0.84, 1120);
-    let size = Math.max(40, Math.min(112, w / 11));
-    const off = document.createElement('canvas');
-    const ctx = off.getContext('2d', { willReadFrequently: true });
-    let lines;
-    const font = (s) => `500 ${s}px "Manrope Variable", Manrope, system-ui, sans-serif`;
-    for (;;) {
-      ctx.font = font(size);
-      if ('letterSpacing' in ctx) ctx.letterSpacing = `${-size * 0.025}px`;
-      lines = [];
-      let line = '';
-      for (const word of text.split(/\s+/)) {
-        const tryLine = line ? `${line} ${word}` : word;
-        if (ctx.measureText(tryLine).width > maxW && line) { lines.push(line); line = word; } else line = tryLine;
-      }
-      if (line) lines.push(line);
-      const widest = Math.max(...lines.map((l) => ctx.measureText(l).width));
-      if ((lines.length <= 3 && widest <= maxW) || size <= 40) break;
-      size -= 6;
-    }
-    const lh = size * 1.04;
-    const boxH = lh * lines.length;
-    const midY = h * 0.46;
-    const top = midY - boxH / 2;
-    off.width = Math.ceil(w); off.height = Math.ceil(h);
-    ctx.font = font(size);
-    if ('letterSpacing' in ctx) ctx.letterSpacing = `${-size * 0.025}px`;
-    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-    lines.forEach((l, li) => ctx.fillText(l, w / 2, top + li * lh + size * 0.8));
-    const img = ctx.getImageData(0, 0, off.width, off.height).data;
-    const step = size > 80 ? 1.6 : 1.3;
-    const pts = [];
-    let x0 = w, x1 = 0, y0 = h, y1 = 0;
-    const r = rng(hash(text));
-    for (let y = Math.max(0, Math.floor(top - 10)); y < Math.min(off.height, top + boxH + 20); y += step) {
-      for (let x = 0; x < off.width; x += step) {
-        const px = Math.floor(x + r() * step), py = Math.floor(y + r() * step);
-        if (img[(py * off.width + px) * 4 + 3] > 140) { pts.push(px, py); if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py; }
-      }
-    }
-    // Keep a fair share, and give the rest of the pool a sparse halo.
-    const count = pts.length / 2;
-    const core = Math.min(count, Math.round(TITLE_POOL * 0.88));
-    const out = new Float32Array(TITLE_POOL * 2);
-    const halo = new Uint8Array(TITLE_POOL);
-    for (let k = 0; k < core; k++) { const j = Math.floor((k / core) * count + r() * (count / core)) % count; out[k * 2] = pts[j * 2]; out[k * 2 + 1] = pts[j * 2 + 1]; }
-    for (let k = core; k < TITLE_POOL && count; k++) { const j = Math.floor(r() * count); out[k * 2] = pts[j * 2] + gauss(r) * size * 0.06; out[k * 2 + 1] = pts[j * 2 + 1] + gauss(r) * size * 0.06; halo[k] = 1; }
-    this.targets = out; this.halo = halo;
-    this.titleN = count ? TITLE_POOL : 0;
-    this.bbox = count ? { x0, y0, x1, y1 } : { x0: w / 2 - 100, y0: midY - 40, x1: w / 2 + 100, y1: midY + 40 };
-    return this.bbox;
-  }
+  /* ----------------------------- an entry, opened ---------------------------- */
 
   /**
-   * Puts an entry (or a plain line, with no entry) in front.
-   * how: 'emerge' comes out of its knot, 'swap' folds the old one back first,
-   * 'burst' lets the old one fall, 'stay' only re-aims (a rename, a resize).
+   * Zooms into an entry: its knot becomes a cloud of its own, and each step a
+   * smaller one around it. → { cx, cy, rd, sats: [{ id, title, x, y, s, done, right }] }
    */
-  show(entry, text, how = 'emerge') {
-    const go = () => {
-      this.focusId = entry ? entry.id : null;
-      const box = this.layoutTitle(text);
-      const t = this.title;
-      const [kx, ky] = entry ? this.knotOf(entry.id) : [this.cx, this.cy];
-      const sg = entry ? this.knotR.get(entry.id) || 10 : 14;
-      const r = rng(hash(text) ^ 0x9e37);
-      for (let i = 0; i < TITLE_POOL; i++) {
-        if (how !== 'stay') { t.x[i] = kx + gauss(r) * sg; t.y[i] = ky + gauss(r) * sg; t.vx[i] = 0; t.vy[i] = 0; }
-        t.a[i] = this.halo[i] ? 0.18 + r() * 0.3 : 0.5 + r() * 0.5;
-        t.k[i] = 0.035 + r() * 0.075;
-        t.sz[i] = 0.9 + r() * 0.9;
-        t.ph[i] = r() * 6.283;
-      }
-      t.n = this.titleN;
-      this.collapsed = false;
-      return box;
+  open(entry, { refresh = false } = {}) {
+    clearTimeout(this.closeT);
+    this.openEntry = entry;
+    const same = this.openId === entry.id && this.zT === 1;
+    this.openId = entry.id;
+    this.setZ(1);
+    this.lens.onT = 0;
+    const D = this.dframe;
+    const cx = D.cx, cy = D.cy, rd = D.side * 0.2;
+    const subs = (entry.subs || []).slice(0, 10);
+    const r = rng(hash(entry.id) ^ 0x51ed);
+    const g = this.detail;
+    const prevN = g.n;
+    const main = Math.max(700, Math.min(2100, 500 + entry.title.length * 18 + subs.length * 70));
+    const per = subs.length ? Math.min(170, Math.floor((DETAIL_CAP - main) / subs.length)) : 0;
+    const ring = subs.length > 6 ? 1.85 : 1.7;
+    this.sats = subs.map((s, k) => {
+      const a = (-150 + (k * 360) / Math.max(1, subs.length)) * (Math.PI / 180);
+      const x = cx + Math.cos(a) * rd * ring, y = cy + Math.sin(a) * rd * ring, sz = Math.max(30, rd * 0.42);
+      // Its name goes to the side it fits on: not off the screen, not under the panel.
+      const wide = 10 * Math.min(32, s.title.length + 6);
+      const limit = this.portrait ? this.w - 16 : this.w - 60 - this.panelW;
+      let right = Math.cos(a) >= -0.01;
+      if (right && x + sz / 2 + 32 + wide > limit) right = false;
+      else if (!right && x - sz / 2 - 32 - wide < 16) right = true;
+      return { id: s.id, title: s.title, x, y, s: sz, done: !!s.completed, right };
+    });
+    for (const s of this.sats) this.satDone.set(s.id, s.done);
+    const [sx, sy] = this.cam(...this.knotOf(entry.id));
+    let i = 0;
+    const put = (tx, ty, a, sz, sat) => {
+      g.tx[i] = tx; g.ty[i] = ty; g.a[i] = a; g.sz[i] = sz; g.sat[i] = sat;
+      g.k[i] = 0.018 + r() * 0.03; g.d[i] = dampFor(g.k[i]); g.ph[i] = r() * 6.283;
+      if (!(refresh || same) || i >= prevN) { g.x[i] = sx + gauss(r) * 6; g.y[i] = sy + gauss(r) * 6; g.vx[i] = 0; g.vy[i] = 0; }
+      i++;
     };
-    if (how === 'swap' && this.titleN && !this.collapsed) {
-      this.collapse();
-      clearTimeout(this.swapT);
-      return new Promise((res) => { this.swapT = setTimeout(() => res(go()), 260); });
+    for (let j = 0; j < main; j++) {
+      const dx = gauss(r) * rd * 0.42, dy = gauss(r) * rd * 0.42;
+      const d = Math.hypot(dx, dy) / (rd * 0.42);
+      put(cx + dx, cy + dy, Math.max(0.08, (1.05 - d * 0.38) * (0.4 + r() * 0.6)), 0.8 + r() * 1.1, -1);
     }
-    if (how === 'burst') this.burst();
-    return Promise.resolve(go());
+    this.sats.forEach((s, k) => {
+      for (let j = 0; j < per; j++) {
+        const dx = gauss(r) * s.s * 0.26, dy = gauss(r) * s.s * 0.26;
+        const d = Math.hypot(dx, dy) / (s.s * 0.26);
+        put(s.x + dx, s.y + dy, Math.max(0.1, (1.05 - d * 0.4) * (0.45 + r() * 0.55)), 0.8 + r() * 0.9, k);
+      }
+    });
+    g.n = i;
+    return { cx, cy, rd, sats: this.sats.map((s) => ({ ...s })) };
   }
 
-  /** Folds the title back into its knot (looking around, or swapping). */
-  collapse() {
-    this.collapsed = true;
+  setSatDone(id, done) { this.satDone.set(id, !!done); }
+
+  satAt(x, y) {
+    for (const s of this.sats) if (Math.hypot(s.x - x, s.y - y) < Math.max(34, s.s * 0.8)) return s;
+    return null;
   }
-  expand() { this.collapsed = false; }
 
-  setOffset(dx, dy) { this.offX = dx; this.offY = dy; }
+  close() {
+    this.setZ(0);
+    clearTimeout(this.closeT);
+    this.closeT = setTimeout(() => { if (this.zT === 0) { this.detail.n = 0; this.openId = null; this.openEntry = null; this.sats = []; } }, 900);
+  }
 
-  /* --------------------------------- letting go ------------------------------ */
+  setZ(target) {
+    if (this.zT === target) return;
+    this.zFrom = this.z; this.zT = target; this.zAt = performance.now();
+  }
 
-  spawn(x, y, vx, vy, hx, hy, k, a, sz, life, floor) {
+  /* -------------------------------- letting go ------------------------------- */
+
+  spawn(x, y, vx, vy, hx, hy, k, a, sz, life) {
     const f = this.free, i = this.freeAt;
     this.freeAt = (i + 1) % FREE_CAP;
     if (f.n < FREE_CAP) f.n++;
-    f.x[i] = x; f.y[i] = y; f.vx[i] = vx; f.vy[i] = vy; f.hx[i] = hx; f.hy[i] = hy; f.k[i] = k; f.a[i] = a; f.sz[i] = sz; f.life[i] = life; f.floor[i] = floor; f.ph[i] = Math.random() * 6.283;
+    f.x[i] = x; f.y[i] = y; f.vx[i] = vx; f.vy[i] = vy; f.hx[i] = hx; f.hy[i] = hy; f.k[i] = k; f.d[i] = 0.93; f.a[i] = a; f.sz[i] = sz; f.life[i] = life;
   }
 
-  floorSpot(r) {
-    const W = Math.min(this.w * 0.62, 140 + this.floorCount * 64);
-    const x = this.cx + (r() - 0.5) * W;
-    const y = this.floorY - Math.abs(gauss(r)) * 3.2 * (1 - Math.abs(x - this.cx) / (W / 2 + 1));
-    return [x, y];
-  }
-
-  /** The day's finished work, already settled (on load). */
-  setFloor(count) {
-    this.floorCount = count;
-    const r = rng(77);
-    for (let j = 0; j < count * 220; j++) { const [x, y] = this.floorSpot(r); this.spawn(x, y, 0, 0, x, y, 0.05, 0.25 + r() * 0.6, 0.8 + r() * 0.7, -1, 1); }
-  }
-
-  /** The title in front breaks up: some of it settles on the floor, the rest drifts off. */
+  /** The opened entry breaks up and drifts off (it is done). */
   burst() {
-    const t = this.title; const r = rng(Date.now());
-    this.floorCount += 1;
-    for (let i = 0; i < t.n; i++) {
-      const vx = t.vx[i] + (r() - 0.5) * 5, vy = t.vy[i] - (2 + r() * 6);
-      if (i % 20 === 0) { const [fx, fy] = this.floorSpot(r); this.spawn(t.x[i], t.y[i], vx, vy, fx, fy, 0.006 + r() * 0.01, 0.3 + r() * 0.6, t.sz[i], -1, 1); }
-      else this.spawn(t.x[i], t.y[i], vx, vy, t.x[i] + (r() - 0.5) * 160, t.y[i] - 60 - r() * 220, 0.01 + r() * 0.02, t.a[i], t.sz[i], 0.7 + r() * 0.9, 0);
-    }
-    t.n = 0;
+    const g = this.detail; const r = rng(Date.now());
+    for (let i = 0; i < g.n; i += 2) this.spawn(g.x[i], g.y[i], (r() - 0.5) * 4, -(1 + r() * 5), g.x[i] + (r() - 0.5) * 200, g.y[i] - 80 - r() * 260, 0.006 + r() * 0.012, g.a[i], g.sz[i], 0.8 + r() * 0.9);
+    g.n = 0;
   }
 
   /** A new sentence's points travel from where it was typed to where it belongs. */
   stream(rect, to) {
     const r = rng(Date.now());
-    for (let j = 0; j < 1500; j++) {
+    for (let j = 0; j < 1400; j++) {
       const x = rect.x0 + r() * (rect.x1 - rect.x0), y = rect.y0 + r() * (rect.y1 - rect.y0);
-      this.spawn(x, y, (r() - 0.5) * 2, -(1 + r() * 5), to[0] + gauss(r) * 8, to[1] + gauss(r) * 8, 0.006 + r() * 0.02, 0.3 + r() * 0.6, 0.8 + r() * 0.8, 1.6 + r() * 1.2, 2);
+      this.spawn(x, y, (r() - 0.5) * 2, -(1 + r() * 4), to[0] + gauss(r) * 8, to[1] + gauss(r) * 8, 0.004 + r() * 0.012, 0.3 + r() * 0.6, 0.8 + r() * 0.8, 1.8 + r() * 1.2);
     }
   }
 
   /* ---------------------------------- modes --------------------------------- */
 
-  /** Focus: the cloud stays back. Look: it comes up and the lens reads it. */
   setLook(on, x, y) {
-    if (on) { this.lens.x = x; this.lens.y = y; this.lens.onT = 1; this.dimT = 0.8; this.holeT = 0; this.collapse(); }
-    else { this.lens.onT = 0; this.dimT = 0.46; this.holeT = 1; this.trackers = []; }
+    if (on) { this.lens.x = x; this.lens.y = y; this.lens.onT = 1; this.cloudDimT = 0.62; }
+    else { this.lens.onT = 0; this.cloudDimT = 1; this.lensTrack = []; }
   }
   moveLens(x, y) { this.lens.x = x; this.lens.y = y; }
 
@@ -327,96 +348,205 @@ export class Cloud {
   frame(now) {
     const ctx = this.ctx; const T = (now - this.t0) / 1000;
     const amp = this.calm ? 0 : 1;
-    this.dim += (this.dimT - this.dim) * 0.08;
-    this.hole += (this.holeT - this.hole) * 0.08;
-    this.lens.on += (this.lens.onT - this.lens.on) * 0.15;
+    // The zoom runs on a clock, eased, so it never overshoots.
+    const zt = Math.min(1, (now - this.zAt) / 720);
+    this.z = this.zFrom + (this.zT - this.zFrom) * zt;
+    const e = ease(this.z);
+    this.cloudDim += (this.cloudDimT - this.cloudDim) * 0.12;
+    this.lens.on += (this.lens.onT - this.lens.on) * 0.18;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = BG; ctx.fillRect(0, 0, this.w, this.h);
 
-    const box = this.bbox;
-    const hcx = box ? (box.x0 + box.x1) / 2 + this.offX : 0, hcy = box ? (box.y0 + box.y1) / 2 + this.offY : 0;
-    const hrx = box ? (box.x1 - box.x0) / 2 + 90 : 1, hry = box ? (box.y1 - box.y0) / 2 + 60 : 1;
+    this.drawFrame(ctx, this.frameNow(), e);
+
     const L = this.lens;
+    const drag = this.drag;
+    const dragEi = drag ? this.entIndex.get(drag.id) : -2;
+    const fadeCloud = 1 - 0.86 * e;
+    const zoom = 1 + 3.2 * e;
+    const [kx, ky] = this.openId != null ? this.knotOf(this.openId) : [0, 0];
+    const offX = (this.dframe.cx - kx) * e, offY = (this.dframe.cy - ky) * e;
+    const camOn = e > 0.0005 && this.openId != null;
+    const openEi = this.openId != null ? this.entIndex.get(this.openId) : -2;
 
     // The cloud.
     const g = this.cloud;
     for (let i = 0; i < g.n; i++) {
-      const drift = g.kind[i] === 1 ? 2.4 : g.kind[i] === 0 ? 3 : 1.1;
-      const tx = g.hx[i] + Math.sin(T * 0.6 + g.ph[i]) * drift * amp, ty = g.hy[i] + Math.cos(T * 0.5 + g.ph[i] * 1.3) * drift * amp;
-      g.vx[i] = g.vx[i] * 0.84 + (tx - g.x[i]) * g.k[i]; g.vy[i] = g.vy[i] * 0.84 + (ty - g.y[i]) * g.k[i];
+      const kind = g.kind[i];
+      const drift = kind === 1 ? 2.2 : kind === 0 ? 2.6 : 0.9;
+      let tx = g.hx[i] + Math.sin(T * 0.5 + g.ph[i]) * drift * amp, ty = g.hy[i] + Math.cos(T * 0.42 + g.ph[i] * 1.3) * drift * amp;
+      if (drag && g.ent[i] === dragEi) { tx += drag.dx; ty += drag.dy; }
+      g.vx[i] = g.vx[i] * g.d[i] + (tx - g.x[i]) * g.k[i]; g.vy[i] = g.vy[i] * g.d[i] + (ty - g.y[i]) * g.k[i];
       g.x[i] += g.vx[i]; g.y[i] += g.vy[i];
-      let a = g.a[i] * (g.kind[i] === 4 ? Math.max(this.dim, 0.5) : this.dim);
+      let a = g.a[i] * this.cloudDim;
       if (L.on > 0.01) { const d = Math.hypot(g.x[i] - L.x, g.y[i] - L.y); if (d < L.r) a = a + (g.a[i] - a) * L.on; }
-      if (this.hole > 0.01 && box) {
-        const dx = (g.x[i] - hcx) / hrx, dy = (g.y[i] - hcy) / hry, d = dx * dx + dy * dy;
-        if (d < 1.7) a *= 1 - this.hole * (d < 1 ? 1 : (1.7 - d) / 0.7);
-      }
+      if (camOn) a *= g.ent[i] === openEi ? 1 - e : fadeCloud;
       g.m[i] = a;
     }
 
-    // The title.
-    const t = this.title, tg = this.targets;
-    if (t.n && tg) {
-      const [kx, ky] = this.focusId != null ? this.knotOf(this.focusId) : [this.cx, this.cy];
-      const sg = this.focusId != null ? this.knotR.get(this.focusId) || 10 : 14;
-      for (let i = 0; i < t.n; i++) {
+    // The opened entry.
+    const dg = this.detail;
+    if (dg.n) {
+      const [sx, sy] = this.cam(kx, ky);
+      for (let i = 0; i < dg.n; i++) {
         let tx, ty;
-        if (this.collapsed) { const rr = sg * 1.3 * Math.sqrt((t.ph[i] * 43.17) % 1); tx = kx + Math.cos(t.ph[i]) * rr * 1.15; ty = ky + Math.sin(t.ph[i]) * rr; }
-        else { tx = tg[i * 2] + this.offX + Math.sin(T * 0.9 + t.ph[i]) * 0.6 * amp; ty = tg[i * 2 + 1] + this.offY + Math.cos(T * 0.8 + t.ph[i]) * 0.6 * amp; }
-        t.vx[i] = t.vx[i] * 0.8 + (tx - t.x[i]) * t.k[i]; t.vy[i] = t.vy[i] * 0.8 + (ty - t.y[i]) * t.k[i];
-        t.x[i] += t.vx[i]; t.y[i] += t.vy[i];
-        t.m[i] = this.collapsed ? t.a[i] * 0.35 : t.a[i];
+        if (this.zT === 0) { tx = sx; ty = sy; }
+        else { tx = dg.tx[i] + Math.sin(T * 0.6 + dg.ph[i]) * 0.9 * amp; ty = dg.ty[i] + Math.cos(T * 0.5 + dg.ph[i]) * 0.9 * amp; }
+        dg.vx[i] = dg.vx[i] * dg.d[i] + (tx - dg.x[i]) * dg.k[i]; dg.vy[i] = dg.vy[i] * dg.d[i] + (ty - dg.y[i]) * dg.k[i];
+        dg.x[i] += dg.vx[i]; dg.y[i] += dg.vy[i];
+        let a = dg.a[i] * e;
+        if (dg.sat[i] >= 0) { const s = this.sats[dg.sat[i]]; if (s && this.satDone.get(s.id)) a *= 0.32; }
+        dg.m[i] = a;
       }
     }
 
     // What has been let go.
     const f = this.free; const dt = 1 / 60;
     for (let i = 0; i < f.n; i++) {
-      if (f.life[i] === 0) { f.m[i] = 0; continue; }
-      f.vx[i] = f.vx[i] * 0.94 + (f.hx[i] - f.x[i]) * f.k[i]; f.vy[i] = f.vy[i] * 0.94 + (f.hy[i] - f.y[i]) * f.k[i];
+      if (f.life[i] <= 0) { f.m[i] = 0; continue; }
+      f.vx[i] = f.vx[i] * f.d[i] + (f.hx[i] - f.x[i]) * f.k[i]; f.vy[i] = f.vy[i] * f.d[i] + (f.hy[i] - f.y[i]) * f.k[i];
       f.x[i] += f.vx[i]; f.y[i] += f.vy[i];
-      let a = f.a[i];
-      if (f.life[i] > 0) { f.life[i] = Math.max(0, f.life[i] - dt); a *= Math.min(1, f.life[i] / 0.6); }
-      if (f.floor[i] === 2 && this.hole > 0.01 && box) { const dx = (f.x[i] - hcx) / hrx, dy = (f.y[i] - hcy) / hry, d = dx * dx + dy * dy; if (d < 1.7) a *= 1 - this.hole * (d < 1 ? 1 : (1.7 - d) / 0.7); }
-      f.m[i] = f.floor[i] === 1 ? a * 0.9 : a;
+      f.life[i] = Math.max(0, f.life[i] - dt);
+      f.m[i] = f.a[i] * Math.min(1, f.life[i] / 0.6);
     }
 
-    // Draw: one path per opacity band.
-    ctx.fillStyle = `rgb(${INK[0]},${INK[1]},${INK[2]})`;
-    for (const grp of [g, f, t]) for (let i = 0; i < grp.n; i++) grp.band[i] = grp.m[i] < 0.03 ? 255 : Math.min(BANDS - 1, Math.floor(grp.m[i] * BANDS));
+    // Points: one path per opacity band. The cloud goes through the camera.
+    ctx.fillStyle = INK;
+    for (const grp of [g, f, dg]) for (let i = 0; i < grp.n; i++) grp.band[i] = grp.m[i] < 0.03 ? 255 : Math.min(BANDS - 1, Math.floor(grp.m[i] * BANDS));
+    const grow = camOn ? Math.min(2.2, zoom * 0.7) : 1;
     for (let b = 0; b < BANDS; b++) {
       ctx.globalAlpha = (b + 0.6) / BANDS;
       ctx.beginPath();
-      for (const grp of [g, f, t]) {
-        for (let i = 0; i < grp.n; i++) {
-          if (grp.band[i] !== b) continue;
-          const s = grp.sz[i];
-          ctx.rect(grp.x[i] - s / 2, grp.y[i] - s / 2, s, s);
-        }
+      for (let i = 0; i < g.n; i++) {
+        if (g.band[i] !== b) continue;
+        const s = g.sz[i] * Math.max(1, grow);
+        const x = camOn ? kx + (g.x[i] - kx) * zoom + offX : g.x[i], y = camOn ? ky + (g.y[i] - ky) * zoom + offY : g.y[i];
+        ctx.rect(x - s / 2, y - s / 2, s, s);
       }
+      for (const grp of [f, dg]) for (let i = 0; i < grp.n; i++) { if (grp.band[i] !== b) continue; const s = grp.sz[i]; ctx.rect(grp.x[i] - s / 2, grp.y[i] - s / 2, s, s); }
       ctx.fill();
     }
     ctx.globalAlpha = 1;
 
-    // A late entry carries one red dot.
-    ctx.fillStyle = LATE;
-    for (const id of this.lateIds) { const [x, y] = this.pos.get(id) || []; if (x == null) continue; if (this.hole > 0.3 && box) { const hx = (x - hcx) / hrx, hy = (y - hcy) / hry; if (hx * hx + hy * hy < 1.7) continue; } ctx.globalAlpha = Math.max(0.5, this.dim); ctx.beginPath(); ctx.arc(x - 16, y - 14, 2.4, 0, 6.283); ctx.fill(); }
-    ctx.globalAlpha = 1;
+    this.drawMarks(ctx, e);
+  }
 
-    // The lens and its trackers.
-    if (L.on > 0.02) {
-      ctx.strokeStyle = `rgba(236,236,232,${0.5 * L.on})`; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(L.x, L.y, L.r, 0, 6.283); ctx.stroke();
-      ctx.strokeStyle = `rgba(236,236,232,${0.4 * L.on})`;
-      ctx.beginPath();
-      for (let i = 0; i < 72; i++) { const a = (i / 72) * 6.283, len = i % 6 === 0 ? 9 : 4; ctx.moveTo(L.x + Math.cos(a) * L.r, L.y + Math.sin(a) * L.r); ctx.lineTo(L.x + Math.cos(a) * (L.r + len), L.y + Math.sin(a) * (L.r + len)); }
-      ctx.stroke();
-      ctx.fillStyle = `rgba(236,236,232,${0.06 * L.on})`; ctx.strokeStyle = `rgba(236,236,232,${0.35 * L.on})`;
-      ctx.beginPath(); ctx.arc(L.x, L.y, 22, 0, 6.283); ctx.fill(); ctx.stroke();
-      ctx.strokeStyle = `rgba(236,236,232,${0.9 * L.on})`;
-      for (const tr of this.trackers) bracket(ctx, tr.x - tr.s / 2, tr.y - tr.s / 2, tr.s, tr.s, 7);
+  /* The square border: hairline, rulers on all four sides, crosshairs. */
+  drawFrame(ctx, fr, e) {
+    const h = fr.side / 2, x0 = fr.cx - h, x1 = fr.cx + h, y0 = fr.cy - h, y1 = fr.cy + h;
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(236,236,232,0.09)';
+    ctx.beginPath(); ctx.rect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(fr.side), Math.round(fr.side)); ctx.stroke();
+    ctx.strokeStyle = 'rgba(236,236,232,0.3)';
+    ctx.beginPath();
+    const n = Math.max(8, Math.round(fr.side / 12));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, major = i % 4 === 0, len = major ? 8 : 4;
+      const x = Math.round(x0 + t * fr.side) + 0.5, y = Math.round(y0 + t * fr.side) + 0.5;
+      ctx.moveTo(x, y0); ctx.lineTo(x, y0 - len);
+      ctx.moveTo(x, y1); ctx.lineTo(x, y1 + len);
+      ctx.moveTo(x0, y); ctx.lineTo(x0 - len, y);
+      ctx.moveTo(x1, y); ctx.lineTo(x1 + len, y);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(236,236,232,0.6)';
+    ctx.beginPath();
+    for (const [cx, cy] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) {
+      const X = Math.round(cx) + 0.5, Y = Math.round(cy) + 0.5;
+      ctx.moveTo(X - 14, Y); ctx.lineTo(X + 14, Y); ctx.moveTo(X, Y - 14); ctx.lineTo(X, Y + 14);
+    }
+    ctx.stroke();
+    // Time rings and the now cross, in the field only.
+    const ringA = (1 - e) * (this.rings ? 1 : 0);
+    if (ringA > 0.02) {
+      ctx.setLineDash([1, 6]);
+      ctx.strokeStyle = `rgba(236,236,232,${0.16 * ringA})`;
+      for (const rn of this.ringRn) { ctx.beginPath(); ctx.arc(this.cx, this.cy, rn * this.R, 0, 6.283); ctx.stroke(); }
+      ctx.setLineDash([]);
+    }
+    if (e < 0.98) {
+      ctx.strokeStyle = `rgba(236,236,232,${0.5 * (1 - e)})`;
+      ctx.beginPath(); ctx.moveTo(this.cx - 6, this.cy); ctx.lineTo(this.cx + 6, this.cy); ctx.moveTo(this.cx, this.cy - 6); ctx.lineTo(this.cx, this.cy + 6); ctx.stroke();
     }
   }
+
+  /* Trackers, links, the lens, the ghost of a new entry, the opened entry's steps. */
+  drawMarks(ctx, e) {
+    const fieldA = 1 - e;
+    const L = this.lens;
+    ctx.lineWidth = 1;
+    if (fieldA > 0.02) {
+      // Links between tracked entries, clipped at their brackets.
+      const tr = this.tracked.filter((id) => this.pos.has(id));
+      ctx.strokeStyle = `rgba(236,236,232,${0.32 * fieldA})`;
+      ctx.beginPath();
+      for (let k = 1; k < tr.length; k++) {
+        const [ax, ay] = this.nodeOf(tr[k - 1]), [bx, by] = this.nodeOf(tr[k]);
+        const d = Math.hypot(bx - ax, by - ay); if (d < 1) continue;
+        const ua = (this.trackSize(tr[k - 1]) / 2 + 4) / d, ub = (this.trackSize(tr[k]) / 2 + 4) / d;
+        if (ua + ub >= 1) continue;
+        ctx.moveTo(ax + (bx - ax) * ua, ay + (by - ay) * ua); ctx.lineTo(bx - (bx - ax) * ub, by - (by - ay) * ub);
+      }
+      ctx.stroke();
+      // Brackets and leaders.
+      ctx.strokeStyle = `rgba(236,236,232,${0.92 * fieldA})`;
+      for (const id of tr) {
+        const [x, y] = this.nodeOf(id); const s = this.trackSize(id);
+        bracket(ctx, x - s / 2, y - s / 2, s, s, 7);
+        const right = this.leaderRight(id);
+        const sx = right ? x + s / 2 : x - s / 2, sy = y - s / 2;
+        const ly = sy - 18 + (this.labelDy.get(id) || 0);
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + (right ? 16 : -16), ly); const lx = 30 + (this.labelDx.get(id) || 0);
+        ctx.lineTo(sx + (right ? lx : -lx), ly); ctx.stroke();
+      }
+      // A late entry carries one red dot.
+      ctx.fillStyle = LATE;
+      for (const id of this.lateIds) { const [x, y] = this.nodeOf(id); const s = this.trackSize(id); ctx.globalAlpha = fieldA; ctx.beginPath(); ctx.arc(x - s / 2 - 6, y + s / 2 + 2, 2.4, 0, 6.283); ctx.fill(); }
+      ctx.globalAlpha = 1;
+      // The lens.
+      if (L.on > 0.02) {
+        ctx.strokeStyle = `rgba(236,236,232,${0.5 * L.on})`;
+        ctx.beginPath(); ctx.arc(L.x, L.y, L.r, 0, 6.283); ctx.stroke();
+        ctx.strokeStyle = `rgba(236,236,232,${0.4 * L.on})`;
+        ctx.beginPath();
+        for (let i = 0; i < 72; i++) { const a = (i / 72) * 6.283, len = i % 6 === 0 ? 9 : 4; ctx.moveTo(L.x + Math.cos(a) * L.r, L.y + Math.sin(a) * L.r); ctx.lineTo(L.x + Math.cos(a) * (L.r + len), L.y + Math.sin(a) * (L.r + len)); }
+        ctx.stroke();
+        ctx.fillStyle = `rgba(236,236,232,${0.06 * L.on})`; ctx.strokeStyle = `rgba(236,236,232,${0.35 * L.on})`;
+        ctx.beginPath(); ctx.arc(L.x, L.y, 22, 0, 6.283); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = `rgba(236,236,232,${0.9 * L.on})`;
+        for (const t of this.lensTrack) bracket(ctx, t.x - t.s / 2, t.y - t.s / 2, t.s, t.s, 6);
+      }
+      // Dragging an entry toward a day.
+      if (this.drag?.to) {
+        const [x, y] = this.nodeOf(this.drag.id);
+        ctx.setLineDash([2, 4]); ctx.strokeStyle = 'rgba(236,236,232,0.55)';
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(this.drag.to[0], this.drag.to[1]); ctx.stroke(); ctx.setLineDash([]);
+      }
+      // Where a new entry will land.
+      if (this.ghost) {
+        const { x, y, from } = this.ghost;
+        ctx.setLineDash([2, 4]); ctx.strokeStyle = 'rgba(236,236,232,0.45)';
+        ctx.beginPath(); ctx.moveTo(from[0], from[1]); ctx.lineTo(x, y + 20); ctx.stroke(); ctx.setLineDash([]);
+        ctx.strokeStyle = 'rgba(236,236,232,0.85)';
+        bracket(ctx, x - 20, y - 20, 40, 40, 7);
+      }
+    }
+    // The opened entry's steps.
+    if (e > 0.6 && this.sats.length && this.zT === 1) {
+      const a = (e - 0.6) / 0.4;
+      for (const s of this.sats) {
+        const done = this.satDone.get(s.id);
+        ctx.strokeStyle = `rgba(236,236,232,${(done ? 0.4 : 0.9) * a})`;
+        bracket(ctx, s.x - s.s / 2, s.y - s.s / 2, s.s, s.s, 7);
+        const sx = s.right ? s.x + s.s / 2 : s.x - s.s / 2, sy = s.y - s.s / 2;
+        ctx.strokeStyle = `rgba(236,236,232,${0.5 * a})`;
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + (s.right ? 14 : -14), sy - 16); ctx.lineTo(sx + (s.right ? 28 : -28), sy - 16); ctx.stroke();
+      }
+    }
+  }
+
+  /** Trackers on the right half of the cloud name to the right, and the left half to the left. */
+  leaderRight(id) { if (this.labelSide.has(id)) return this.labelSide.get(id); const [x] = this.knotOf(id); return x >= this.cx - 4; }
 }
 
 function bracket(ctx, x, y, w, h, l) {

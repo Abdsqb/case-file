@@ -43,6 +43,30 @@ const VIEWS = screensFor('dashboard');
 const readStr = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const writeStr = (k, v) => { try { localStorage.setItem(k, String(v)); } catch { /* private mode */ } };
 const buzz = (ms = 8) => { try { navigator.vibrate?.(ms); } catch { /* no vibration */ } };
+/**
+ * The words in a field, as points: the text drawn again, off screen, in the
+ * field's own font and place, and one point taken from every inked pixel.
+ * What the eye sees in the field is what turns to points.
+ */
+function inkPoints(el, max = 2200) {
+  const box = el.getBoundingClientRect(), cs = getComputedStyle(el);
+  const w = Math.ceil(box.width), h = Math.ceil(box.height);
+  if (!w || !h || !el.value) return [];
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  if ('letterSpacing' in x) x.letterSpacing = cs.letterSpacing === 'normal' ? '0px' : cs.letterSpacing;
+  x.textBaseline = 'middle'; x.fillStyle = '#fff';
+  const pl = parseFloat(cs.paddingLeft) || 0, pr = parseFloat(cs.paddingRight) || 0;
+  x.fillText(el.value, pl - el.scrollLeft, h / 2 + 0.5);
+  const d = x.getImageData(0, 0, w, h).data, out = [];
+  for (let py = 0; py < h; py++) for (let px = Math.floor(pl); px < w - pr; px++) if (d[(py * w + px) * 4 + 3] > 90) out.push([box.left + px + Math.random() * 0.6, box.top + py + Math.random() * 0.6]);
+  // Too many for the budget: an even sample.
+  for (let i = out.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [out[i], out[j]] = [out[j], out[i]]; }
+  return out.slice(0, max);
+}
+
 const short = (s, n = 30) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 const pad2 = (n) => String(n).padStart(2, '0');
 const dd = (due, now) => (due == null ? null : Math.round((startOfDay(due) - startOfDay(now)) / DAY));
@@ -230,7 +254,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     const cloud = engine.current;
     const to = landingOf(read);
     const box = inputRef.current.getBoundingClientRect();
-    cloud.stream({ x0: box.left + 10, x1: box.right - 20, y0: box.top + 4, y1: box.bottom - 4 }, to);
+    cloud.gather(inkPoints(inputRef.current), to);
     cloud.ghost = null;
     const keep = text;
     setText('');
@@ -243,6 +267,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       say({ text: `ADDED · ${short(read.title, 36)}`, undo: () => { if (made?.id != null) deleteTask(made.id).then(saved).catch(failed); } });
     } catch (err) {
       setText(keep);
+      cloud.ungather({ x0: box.left + 10, x1: box.right - 20, y0: box.top + 6, y1: box.bottom - 6 });
       say({ text: `COULD NOT ADD · ${String(err.message || err).slice(0, 80)}`, error: true });
     }
   }, [preview, landingOf, text, saved, say, failed]);

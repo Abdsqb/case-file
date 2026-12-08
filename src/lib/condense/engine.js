@@ -33,6 +33,8 @@ const BG = '#050506';
 const LATE = '#FF5A4E';
 const DETAIL_CAP = 3800;
 const FREE_CAP = 6000;
+const PEND_CAP = 2400;     // a sentence's worth of points on its way into the cloud
+const PEND_MS = 7000;      // after this, points still waiting for their entry let go
 const BANDS = 6;
 
 export function rng(seed) {
@@ -66,6 +68,8 @@ export class Cloud {
     this.detail = group(DETAIL_CAP, ['sat', 'tx', 'ty', 'ox', 'oy']);
     this.free = group(FREE_CAP, ['life']);
     this.freeAt = 0;
+    this.pend = group(PEND_CAP, ['delay']);
+    this.pendTo = null; this.pendAt = 0;
     this.model = null;
     this.pos = new Map();       // entry id → [x, y], field coordinates
     this.knotR = new Map();
@@ -99,7 +103,7 @@ export class Cloud {
   /** Every visible point, and the frame, for the next screen to start from. */
   snapshot() {
     const fr = this.frameNow(), h = fr.side / 2;
-    return collect([this.cloud, this.detail, this.free], { x0: fr.cx - h, y0: fr.cy - h, x1: fr.cx + h, y1: fr.cy + h });
+    return collect([this.cloud, this.detail, this.free, this.pend], { x0: fr.cx - h, y0: fr.cy - h, x1: fr.cx + h, y1: fr.cy + h });
   }
 
   /* --------------------------------- layout -------------------------------- */
@@ -230,6 +234,33 @@ export class Cloud {
         g.x[s + n] = old.x[o[0] + o[1]]; g.y[s + n] = old.y[o[0] + o[1]];
       }
       for (let j = 0; j < Math.min(old.n, g.n) && g.kind[j] < 3 && old.kind[j] === g.kind[j]; j++) { g.x[j] = old.x[j]; g.y[j] = old.y[j]; }
+      // A new entry: the sentence that was typed for it becomes it (the one
+      // nearest where those points went); any other condenses where it lands.
+      const fresh = [...starts.keys()].filter((id) => !oldStart.has(id));
+      const p = this.pend;
+      let heir = null;
+      if (p.n && this.pendTo) {
+        let best = Infinity;
+        for (const id of fresh) { const [x, y] = this.pos.get(id); const d = Math.hypot(x - this.pendTo[0], y - this.pendTo[1]); if (d < best) { best = d; heir = id; } }
+      }
+      const cr = rng(Date.now());
+      for (const id of fresh) {
+        const [s, n] = starts.get(id);
+        if (id === heir) {
+          for (let j = 0; j <= n; j++) { const q = (j * p.n / (n + 1)) | 0; g.x[s + j] = p.x[q]; g.y[s + j] = p.y[q]; g.vx[s + j] = p.vx[q]; g.vy[s + j] = p.vy[q]; }
+          // More letters than the knot has points: the rest fold into it and fade.
+          if (p.n > n + 1) {
+            for (let q = 0; q < p.n; q++) {
+              if (q % Math.ceil(p.n / (p.n - n - 1)) !== 0) continue;
+              const t = s + ((cr() * n) | 0);
+              this.spawn(p.x[q], p.y[q], p.vx[q], p.vy[q], g.hx[t], g.hy[t], p.k[q], p.a[q], p.sz[q], 0.5 + cr() * 0.5);
+            }
+          }
+        } else {
+          for (let j = 0; j <= n; j++) { g.x[s + j] = g.hx[s + j] + gauss(cr) * 34; g.y[s + j] = g.hy[s + j] + gauss(cr) * 34; }
+        }
+      }
+      if (heir != null) { p.n = 0; this.pendTo = null; }
     }
     this.entStart = starts;
     this.cloud = g;
@@ -358,13 +389,43 @@ export class Cloud {
     g.n = 0;
   }
 
-  /** A new sentence's points travel from where it was typed to where it belongs. */
-  stream(rect, to) {
-    const r = rng(Date.now());
-    for (let j = 0; j < 1400; j++) {
-      const x = rect.x0 + r() * (rect.x1 - rect.x0), y = rect.y0 + r() * (rect.y1 - rect.y0);
-      this.spawn(x, y, (r() - 0.5) * 2, -(1 + r() * 4), to[0] + gauss(r) * 8, to[1] + gauss(r) * 8, 0.004 + r() * 0.012, 0.3 + r() * 0.6, 0.8 + r() * 0.8, 1.8 + r() * 1.2);
+  /**
+   * A new sentence: its letters, as points (one per inked pixel, from the
+   * view), come loose left to right and gather where the entry will sit. They
+   * wait there as a knot; when the entry arrives in the model (setModel) they
+   * become its points, so what was typed is what lands.
+   */
+  gather(points, to) {
+    const r = rng(Date.now()), p = this.pend, sg = 9 * (this.R / 400);
+    this.letPendGo();
+    let x0 = Infinity, x1 = -Infinity;
+    for (const [x] of points) { if (x < x0) x0 = x; if (x > x1) x1 = x; }
+    const span = Math.max(1, x1 - x0);
+    p.n = Math.min(PEND_CAP, points.length);
+    for (let i = 0; i < p.n; i++) {
+      const [x, y] = points[i], k = 0.008 + r() * 0.012;
+      p.x[i] = x; p.y[i] = y; p.vx[i] = 0; p.vy[i] = 0;
+      p.hx[i] = to[0] + gauss(r) * sg * 1.1; p.hy[i] = to[1] + gauss(r) * sg;
+      p.k[i] = k; p.d[i] = Math.min(0.94, dampFor(k) + 0.07);
+      p.a[i] = 0.55 + r() * 0.4; p.sz[i] = 0.9 + r() * 0.7; p.ph[i] = r() * 6.283;
+      // Left to right, the way it was read, with a little scatter.
+      p.delay[i] = 0.06 + ((x - x0) / span) * 0.32 + r() * 0.06;
     }
+    this.pendTo = to; this.pendAt = performance.now();
+  }
+
+  /** The sentence did not land (it could not be saved): its points go back to where it was typed and fade. */
+  ungather(rect) {
+    const p = this.pend, r = rng(Date.now());
+    for (let i = 0; i < p.n; i++) this.spawn(p.x[i], p.y[i], 0, 0, rect.x0 + r() * (rect.x1 - rect.x0), rect.y0 + r() * (rect.y1 - rect.y0), 0.01 + r() * 0.01, p.a[i], p.sz[i], 0.6 + r() * 0.5);
+    p.n = 0; this.pendTo = null;
+  }
+
+  /** Points waiting for an entry that never came: they settle into the cloud and fade. */
+  letPendGo() {
+    const p = this.pend, r = rng(Date.now());
+    for (let i = 0; i < p.n; i++) this.spawn(p.x[i], p.y[i], p.vx[i], p.vy[i], p.hx[i] + gauss(r) * 6, p.hy[i] + gauss(r) * 6, 0.01, p.a[i], p.sz[i], 0.5 + r() * 0.6);
+    p.n = 0; this.pendTo = null;
   }
 
   /* ---------------------------------- modes --------------------------------- */
@@ -444,9 +505,27 @@ export class Cloud {
       f.m[i] = f.a[i] * Math.min(1, f.life[i] / 0.6);
     }
 
+    // A sentence on its way in.
+    const p = this.pend;
+    if (p.n) {
+      const since = (now - this.pendAt) / 1000;
+      if (since * 1000 > PEND_MS) this.letPendGo();
+      for (let i = 0; i < p.n; i++) {
+        const go = since > p.delay[i];
+        // Still a letter: a breath of shimmer in place. Then off to the knot.
+        const tx = go ? p.hx[i] + Math.sin(T * 0.6 + p.ph[i]) * 0.9 * amp : p.x[i], ty = go ? p.hy[i] + Math.cos(T * 0.5 + p.ph[i]) * 0.9 * amp : p.y[i];
+        if (go) {
+          p.vx[i] = p.vx[i] * p.d[i] + (tx - p.x[i]) * p.k[i]; p.vy[i] = p.vy[i] * p.d[i] + (ty - p.y[i]) * p.k[i];
+          p.x[i] += p.vx[i]; p.y[i] += p.vy[i];
+        }
+        // Lifted off the line as it leaves, so the words read for a moment as points.
+        p.m[i] = p.a[i] * this.cloudDim * (go ? 1 : 0.85 + 0.15 * Math.sin(T * 9 + p.ph[i]));
+      }
+    }
+
     // Points: one path per opacity band. The cloud goes through the camera.
     ctx.fillStyle = INK;
-    for (const grp of [g, f, dg]) for (let i = 0; i < grp.n; i++) grp.band[i] = grp.m[i] < 0.03 ? 255 : Math.min(BANDS - 1, Math.floor(grp.m[i] * BANDS));
+    for (const grp of [g, f, dg, p]) for (let i = 0; i < grp.n; i++) grp.band[i] = grp.m[i] < 0.03 ? 255 : Math.min(BANDS - 1, Math.floor(grp.m[i] * BANDS));
     for (let b = 0; b < BANDS; b++) {
       ctx.globalAlpha = (b + 0.6) / BANDS;
       ctx.beginPath();
@@ -455,7 +534,7 @@ export class Cloud {
         const s = g.sz[i], x = g.x[i], y = g.y[i];
         ctx.rect(x - s / 2, y - s / 2, s, s);
       }
-      for (const grp of [f, dg]) for (let i = 0; i < grp.n; i++) { if (grp.band[i] !== b) continue; const s = grp.sz[i]; ctx.rect(grp.x[i] - s / 2, grp.y[i] - s / 2, s, s); }
+      for (const grp of [f, dg, p]) for (let i = 0; i < grp.n; i++) { if (grp.band[i] !== b) continue; const s = grp.sz[i]; ctx.rect(grp.x[i] - s / 2, grp.y[i] - s / 2, s, s); }
       ctx.fill();
     }
     ctx.globalAlpha = 1;

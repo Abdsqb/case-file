@@ -25,7 +25,6 @@ import { buildModel, dayLabel, dueText, laterSlots, noonOf, readLine, rnFor, sta
 
 const TRACK_KEY = 'casefile:cloud:track';
 const RINGS_KEY = 'casefile:cloud:rings';
-const LEARNED_KEY = 'casefile:cloud:learned';
 const HOLD_MS = 220;
 const MOVE_PX = 10;
 const RINGS = [{ days: 1, label: 'TOMORROW' }, { days: 7, label: '1 WEEK' }, { days: 14, label: '2 WEEKS' }];
@@ -74,7 +73,6 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
   const [landed, setLanded] = useState(null);
   const [track, setTrack] = useState(() => readStr(TRACK_KEY, 'high'));
   const [rings, setRings] = useState(() => readStr(RINGS_KEY, 'on') === 'on');
-  const [learned, setLearned] = useState(() => Number(readStr(LEARNED_KEY, '0')) || 0);
 
   const slots = useMemo(() => laterSlots(now), [now]);
   const preview = useMemo(() => (text.trim() ? readLine(text, model, now, open?.caseId) : null), [text, model, now, open?.caseId]);
@@ -129,7 +127,6 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
     });
   }, [projects]);
 
-  const learn = useCallback(() => setLearned((n) => { writeStr(LEARNED_KEY, n + 1); return n + 1; }), []);
   const say = useCallback((t) => { setToast(t); clearTimeout(say.t); say.t = setTimeout(() => setToast(null), t.error ? 7000 : 6000); }, []);
   const failed = useCallback((err) => say({ text: `COULD NOT SAVE · ${String(err?.message || err).slice(0, 80)}`, error: true }), [say]);
   const saved = useCallback(() => onMutate?.({ quiet: true }), [onMutate]);
@@ -323,12 +320,12 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
       const chosen = st.slot;
       cloud.drag = null;
       setSlot(-1); setMode('field');
-      if (!cancelled && chosen >= 0) { const sl = st.slots[chosen]; redate(g.knot, sl.due, sl.label); learn(); }
+      if (!cancelled && chosen >= 0) { const sl = st.slots[chosen]; redate(g.knot, sl.due, sl.label); }
       return;
     }
     if (cancelled || g.axis) return;
     // A tap.
-    if (st.mode === 'field' && g.knot) { openEntry(g.knot); learn(); return; }
+    if (st.mode === 'field' && g.knot) { openEntry(g.knot); return; }
     if (st.mode === 'detail') {
       const sat = cloud.satAt(g.x, g.y);
       if (sat) { const sub = st.open?.subs.find((s) => s.id === sat.id); if (sub) toggleStep(sub); return; }
@@ -367,6 +364,7 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
   const field = ready ? fieldFrame() : null;
   const inField = mode === 'field' || mode === 'look' || mode === 'drag';
   const nowMs = Date.now();
+  const dateText = new Date(now).toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short' }).toUpperCase();
 
   // Tracker names, kept from landing on top of one another.
   const trackLabels = useMemo(() => {
@@ -441,21 +439,37 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
       <canvas ref={canvasRef} className="cd-canvas" aria-hidden="true" />
 
       <button type="button" className="cd-ui cd-brand" onClick={onExit} title="Back to the app">
-        <span aria-hidden="true">←</span> CASE FILE
+        <span aria-hidden="true">←</span>CASE FILE
       </button>
-      <div className="cd-l cd-count" role="status">
-        <span className="cd-bright">{model.entries.length}</span> OPEN &nbsp;·&nbsp;
-        <span className={model.late ? 'cd-late' : undefined}>{model.late} LATE</span> &nbsp;·&nbsp;
-        {model.high} HIGH &nbsp;·&nbsp; {model.forToday} FOR TODAY
-      </div>
+
+      {/* Either side of the frame: what the field means, and what is in it. */}
+      {ready && inField && !cloud.portrait ? (
+        <>
+          <div className="cd-side cd-keys" style={{ left: 32, top: field.y0, width: Math.min(210, field.x0 - 72) }} aria-hidden="true">
+            <div className="cd-keys__head"><span className="cd-l cd-bright">FIELD</span><span className="cd-l cd-dim">{dateText}</span></div>
+            <div className="cd-k"><span className="cd-l cd-dim">CENTRE</span><span className="cd-l">NOW</span></div>
+            <div className="cd-k"><span className="cd-l cd-dim">EDGE</span><span className="cd-l">{Math.round(EDGE_DAYS / 7)} WEEKS</span></div>
+            <div className="cd-k"><span className="cd-l cd-dim">CLOSER</span><span className="cd-l">SOONER</span></div>
+            <div className="cd-k"><span className="cd-l cd-dim">DIRECTION</span><span className="cd-l">CASE</span></div>
+          </div>
+          <div className="cd-side cd-keys" style={{ right: 32, top: field.y0, width: Math.min(210, size.w - field.x1 - 72) }} role="status">
+            <div className="cd-keys__head"><span className="cd-l cd-bright">OPEN</span><span className="cd-l cd-bright">{model.entries.length}</span></div>
+            <div className="cd-k"><span className="cd-l cd-dim">LATE</span><span className={`cd-l${model.late ? ' cd-late' : ''}`}>{model.late}</span></div>
+            <div className="cd-k"><span className="cd-l cd-dim">HIGH</span><span className="cd-l">{model.high}</span></div>
+            <div className="cd-k"><span className="cd-l cd-dim">FOR TODAY</span><span className="cd-l">{model.forToday}</span></div>
+          </div>
+        </>
+      ) : null}
+      {ready && cloud.portrait && inField ? (
+        <div className="cd-l cd-count" role="status">
+          <span className="cd-bright">{model.entries.length}</span> OPEN · <span className={model.late ? 'cd-late' : undefined}>{model.late} LATE</span> · {model.high} HIGH · {model.forToday} TODAY
+        </div>
+      ) : null}
 
       {/* The field's readouts. */}
       {ready && inField ? (
         <div className="cd-fieldmarks" aria-hidden="true">
-          <div className="cd-l cd-dim" style={{ left: field.x0, top: field.y0 - 32 }}>FIELD · CLOSER IS SOONER</div>
-          <div className="cd-l cd-dim" style={{ right: size.w - field.x1, top: field.y0 - 32 }}>EDGE · {Math.round(EDGE_DAYS / 7)} WEEKS</div>
-          <div className="cd-l cd-dim" style={{ right: size.w - field.x1, top: field.y1 + 18 }}>{new Date(now).toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short' }).toUpperCase()}</div>
-          <div className="cd-l cd-bright cd-center" style={{ left: cloud.cx - 50, top: cloud.cy + 12 }}>NOW</div>
+                                        <div className="cd-l cd-bright cd-center" style={{ left: cloud.cx - 50, top: cloud.cy + 12 }}>NOW</div>
           {rings ? RINGS.map((r, k) => {
             const rr = (cloud.ringRn[k] || 0) * cloud.R;
             // The first of a few angles where the name does not sit on a tracker's.
@@ -528,15 +542,15 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
         );
       })() : null}
 
-      {/* The one line. */}
-      {inField ? (
-        <form ref={writeRef} className="cd-ui cd-write" onSubmit={submit}>
-          <div className={`cd-write__read${preview ? ' is-on' : ''}`}>
+      {/* The line at the foot of the left column. */}
+      {inField && ready ? (
+        <form ref={writeRef} className="cd-ui cd-write" onSubmit={submit} style={cloud.portrait ? undefined : { left: 32, bottom: size.h - field.y1, width: Math.min(280, field.x0 - 72) }}>
+          <div className={`cd-write__read${preview ? ' is-on' : ''}`} aria-live="polite">
             {preview ? (
               <>
-                <div><span className="cd-l cd-dim">CASE</span><span className="cd-l cd-bright"><span className="cd-dot" style={{ background: preview.color }} />{preview.caseName.toUpperCase()}</span><span className="cd-l cd-dim">{preview.caseWhy ? `FROM “${preview.caseWhy.toUpperCase()}”` : '#NAME TO CHOOSE'}</span></div>
-                <div><span className="cd-l cd-dim">DUE</span><span className="cd-l cd-bright">{preview.due != null ? dueText({ due: preview.due, dayDiff: dd(preview.due, now) }, now).replace(/^DUE /, '') : 'NO DATE'}</span><span className="cd-l cd-dim">{preview.dueWhy ? `FROM “${preview.dueWhy.toUpperCase()}”` : 'FRIDAY · DEC 12 · IN 3 DAYS'}</span></div>
-                <div><span className="cd-l cd-dim">PRIORITY</span><span className="cd-l cd-bright">{preview.priority === 'high' ? 'HIGH' : 'NORMAL'}</span><span className="cd-l cd-dim">“!” FOR HIGH</span></div>
+                <div className="cd-k"><span className="cd-l cd-dim">CASE</span><span className="cd-l cd-bright" title={preview.caseWhy ? `from “${preview.caseWhy}”` : 'type #name to choose'}><span className="cd-dot" style={{ background: preview.color }} />{preview.caseName.toUpperCase()}</span></div>
+                <div className="cd-k"><span className="cd-l cd-dim">DUE</span><span className="cd-l cd-bright" title={preview.dueWhy ? `from “${preview.dueWhy}”` : ''}>{preview.due != null ? dueText({ due: preview.due, dayDiff: dd(preview.due, now) }, now).replace(/^DUE /, '') : 'NO DATE'}</span></div>
+                <div className="cd-k"><span className="cd-l cd-dim">PRIORITY</span><span className="cd-l cd-bright">{preview.priority === 'high' ? 'HIGH' : 'NORMAL'}</span></div>
               </>
             ) : null}
           </div>
@@ -547,30 +561,41 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
               className="cd-input"
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="type an entry, the case and the day are read from it"
+              placeholder="write an entry"
               aria-label="New entry"
               enterKeyHint="done"
               autoComplete="off"
               spellCheck="false"
             />
-            <span className={`cd-l cd-write__key${preview ? ' is-on' : ''}`}>↵ KEEP</span>
+            <span className={`cd-l cd-write__key${preview ? ' is-on' : ''}`} aria-hidden="true">↵</span>
           </label>
+          <div className="cd-l cd-dim cd-write__hint">#CASE · A DAY · ! FOR HIGH</div>
         </form>
       ) : null}
 
-      {inField ? (
-        <div className="cd-ui cd-controls">
-          <div className="cd-toggles">
+      {inField && ready ? (
+        <div className="cd-ui cd-side cd-controls" style={cloud.portrait ? undefined : { right: 32, bottom: size.h - field.y1, width: Math.min(210, size.w - field.x1 - 72) }}>
+          {toast ? (
+            <div className={`cd-toast${toast.error ? ' is-error' : ''}`} role="status">
+              <span className="cd-l">{toast.text}</span>
+              {toast.undo ? <button type="button" className="cd-l cd-link" onClick={() => { toast.undo(); setToast(null); }}>UNDO</button> : null}
+            </div>
+          ) : null}
+          <div className="cd-k">
             <span className="cd-l cd-dim">TRACK</span>
-            {['high', 'all', 'off'].map((v) => (
-              <button key={v} type="button" className={`cd-l cd-toggle${track === v ? ' is-on' : ''}`} onClick={() => { setTrack(v); writeStr(TRACK_KEY, v); }}>{v.toUpperCase()}</button>
-            ))}
+            <span className="cd-toggles">
+              {['high', 'all', 'off'].map((v) => (
+                <button key={v} type="button" className={`cd-l cd-toggle${track === v ? ' is-on' : ''}`} onClick={() => { setTrack(v); writeStr(TRACK_KEY, v); }}>{v.toUpperCase()}</button>
+              ))}
+            </span>
           </div>
-          <div className="cd-toggles">
+          <div className="cd-k">
             <span className="cd-l cd-dim">RINGS</span>
-            {[true, false].map((v) => (
-              <button key={String(v)} type="button" className={`cd-l cd-toggle${rings === v ? ' is-on' : ''}`} onClick={() => { setRings(v); writeStr(RINGS_KEY, v ? 'on' : 'off'); }}>{v ? 'ON' : 'OFF'}</button>
-            ))}
+            <span className="cd-toggles">
+              {[true, false].map((v) => (
+                <button key={String(v)} type="button" className={`cd-l cd-toggle${rings === v ? ' is-on' : ''}`} onClick={() => { setRings(v); writeStr(RINGS_KEY, v ? 'on' : 'off'); }}>{v ? 'ON' : 'OFF'}</button>
+              ))}
+            </span>
           </div>
         </div>
       ) : null}
@@ -603,7 +628,7 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
             now={now}
             index={model.entries.indexOf(open) + 1}
             total={model.entries.length}
-            style={cloud.portrait ? { left: 40, right: 40, top: cloud.panelTop, bottom: 44 } : { right: 40, width: cloud.panelW, top: Math.max(90, cloud.dframe.cy - cloud.dframe.side / 2), bottom: 40 }}
+            style={cloud.portrait ? { left: 32, right: 32, top: cloud.panelTop, bottom: 28 } : { right: 32, width: cloud.panelW, top: cloud.dframe.cy - cloud.dframe.side / 2, height: cloud.dframe.side }}
             onClose={closeEntry}
             onDone={() => complete(open)}
             onRedate={(due, label) => redate(open, due, label)}
@@ -615,13 +640,12 @@ export default function Condense({ projects, now, onMutate, onExit, onOpenCase }
         </>
       ) : null}
 
-      {/* Status: the undo line, or what the hands can do. */}
-      <div className={`cd-ui cd-l cd-status${toast ? ' cd-bright' : ' cd-dim'}${toast?.error ? ' cd-late' : ''}`} role="status">
-        {toast ? (
-          <>{toast.text}{toast.undo ? <>&nbsp;&nbsp;·&nbsp;&nbsp;<button type="button" className="cd-link" onClick={() => { toast.undo(); setToast(null); }}>UNDO</button></> : null}</>
-        ) : mode === 'detail' ? 'TAP A STEP TO TICK IT · TAP OUTSIDE THE FRAME OR ESC TO GO BACK'
-          : learned < 5 ? 'TAP A CLOUD TO OPEN · DRAG ONE ONTO A DAY · HOLD STILL TO LOOK' : ''}
-      </div>
+      {mode === 'detail' && toast ? (
+        <div className={`cd-ui cd-toast is-detail${toast.error ? ' is-error' : ''}`} role="status" style={cloud.portrait ? undefined : { left: cloud.dframe.cx - cloud.dframe.side / 2, top: cloud.dframe.cy + cloud.dframe.side / 2 + 16 }}>
+          <span className="cd-l">{toast.text}</span>
+          {toast.undo ? <button type="button" className="cd-l cd-link" onClick={() => { toast.undo(); setToast(null); }}>UNDO</button> : null}
+        </div>
+      ) : null}
     </div>
   );
 }

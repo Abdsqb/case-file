@@ -1,15 +1,16 @@
-/* The cloud (views/Condense.jsx): near black, off-white, small wide capitals
-   for every word that is not an entry's own. Colour only in the tiny dots: a
-   case's, and red for late. Every boxed thing is marked by corner brackets,
-   never a full outline, to match the frame the engine draws. */
+/* The cloud (views/Condense.jsx): near black, off-white. Two sizes of words:
+   the graph's own labels (trackers, cases, rings, steps) at 10px, and
+   everything around it (keys, the line, switches, the panel) small and
+   tight, so the frame is what you look at. Colour only in the tiny dots: a
+   case's, and red for late. Boxes are marked by corner brackets, never a full
+   outline, to match the frame the engine draws. */
 
 .cd {
   --ink: #ECECE8;
-  --ink-2: rgba(236, 236, 232, 0.64);
-  --ink-3: rgba(236, 236, 232, 0.36);
-  --ink-4: rgba(236, 236, 232, 0.16);
+  --ink-2: rgba(236, 236, 232, 0.62);
+  --ink-3: rgba(236, 236, 232, 0.34);
+  --ink-4: rgba(236, 236, 232, 0.12);
   --late: #FF5A4E;
-  --corner: 8px;
   position: fixed;
   inset: 0;
   z-index: 40;
@@ -26,202 +27,227 @@
   cursor: default;
 }
 .cd-canvas { position: absolute; inset: 0; display: block; }
-.cd button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
-.cd :focus-visible { outline: 1px solid var(--ink-3) !important; outline-offset: 4px; box-shadow: none !important; border-radius: 0 !important; }
+.cd button { font-family: inherit; font-size: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+.cd :focus-visible { outline: 1px solid var(--ink-3) !important; outline-offset: 3px; box-shadow: none !important; border-radius: 0 !important; }
 
-.cd-l {
-  font-size: 10px; line-height: 14px; letter-spacing: 3.2px; text-transform: uppercase;
-  font-weight: 500; color: var(--ink-2); white-space: nowrap;
+/* Small capitals: the chrome. */
+.cd-l, .cd button.cd-l {
+  font-size: 8px; line-height: 12px; letter-spacing: 1.6px; text-transform: uppercase;
+  font-weight: 600; color: var(--ink-2); white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+/* The graph's own labels keep their size. */
+.cd-fieldmarks .cd-l, .cd-tag .cd-l, .cd-nosteps { font-size: 10px; line-height: 14px; letter-spacing: 3.2px; font-weight: 500; }
+.cd-ruler .cd-l { font-size: 9px; line-height: 13px; letter-spacing: 2.6px; font-weight: 500; }
+
 .cd-bright { color: var(--ink); }
 .cd-dim { color: var(--ink-3); }
 .cd-late { color: var(--late); }
-.cd-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; margin-right: 9px; vertical-align: middle; position: relative; top: -1px; }
-.cd-link { color: var(--ink); border-bottom: 1px solid rgba(236, 236, 232, 0.5) !important; padding: 8px 0 4px !important; margin: -8px 0 -4px !important; letter-spacing: inherit; }
+.cd-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; margin-right: 7px; vertical-align: middle; position: relative; top: -1px; }
+.cd-link { color: var(--ink); border-bottom: 1px solid rgba(236, 236, 232, 0.45) !important; padding: 6px 0 2px !important; margin: -6px 0 -2px !important; }
+.cd-link:hover { border-bottom-color: var(--ink) !important; }
 
-.cd-brand {
-  position: absolute; left: 40px; top: 34px;
-  font-size: 13px; font-weight: 500; letter-spacing: 7px; color: var(--ink);
-  padding: 10px 12px !important; margin: -10px -12px;
+.cd .cd-brand {
+  position: absolute; left: 32px; top: 26px;
+  font-size: 9px; line-height: 12px; font-weight: 600; letter-spacing: 4px; color: var(--ink);
+  padding: 8px 10px !important; margin: -8px -10px;
 }
-.cd-brand span { opacity: 0.5; letter-spacing: 0; margin-right: 10px; }
-.cd-count { position: absolute; right: 40px; top: 36px; }
+.cd-brand span { opacity: 0.45; letter-spacing: 0; margin-right: 9px; }
+.cd-count { position: absolute; right: 32px; top: 28px; }
 
-/* --------------------------------- the field -------------------------------- */
-
-.cd-fieldmarks { position: absolute; inset: 0; pointer-events: none; animation: cd-in 0.5s ease both; }
-.cd-fieldmarks > * { position: absolute; }
-.cd-center { width: 100px; text-align: center; }
-.cd-rim { color: var(--ink-3); }
-
-/* Names beside trackers, steps, the lens and the ghost. */
-.cd-tag { position: absolute; pointer-events: none; display: grid; gap: 3px; }
-.cd-tag.is-left { text-align: right; justify-items: end; }
-.cd-ui.cd-tag { pointer-events: auto; padding: 6px 8px !important; margin: -6px -8px; }
-.cd-tag.is-track { animation: cd-in 0.4s ease both; }
-.cd-tag.is-track { transition: opacity 0.2s ease; }
-.cd-tag.is-faded { opacity: 0.3; pointer-events: none; }
-.cd-tag.is-track:hover .cd-l:first-child { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--ink-3); }
-.cd-tag.is-step { animation: cd-in 0.5s ease 0.45s both; }
-.cd-tag.is-step:hover .cd-l:first-child { color: var(--ink); }
-.cd-tag.is-ghost { animation: cd-in 0.25s ease both; }
-.cd-tag.is-ghost .cd-l:first-child { color: var(--ink-2); }
-.cd-tag.is-landed { animation: cd-land 3.2s ease both; }
-@keyframes cd-land { 0%, 30% { opacity: 0; } 40%, 85% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes cd-in { from { opacity: 0; } to { opacity: 1; } }
 
-/* ---------------------------------- the line -------------------------------- */
+/* ------------------------------- the side columns ------------------------------ */
 
-.cd-write {
-  position: absolute; left: 40px; bottom: 40px;
-  width: min(560px, 46vw);
-  display: grid; gap: 14px;
-  animation: cd-in 0.4s ease both;
+.cd-side { position: absolute; display: grid; animation: cd-in 0.5s ease both; }
+.cd-keys__head {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+  padding-bottom: 9px; margin-bottom: 2px;
+  border-bottom: 1px solid var(--ink-3);
 }
-.cd-write__read {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px;
-  opacity: 0; transform: translateY(4px);
-  transition: opacity 0.2s ease, transform 0.2s ease;
+/* A key and its value on one hairline row. */
+.cd-k {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  min-height: 26px;
+  border-bottom: 1px solid var(--ink-4);
 }
-.cd-write__read.is-on { opacity: 1; transform: none; }
-.cd-write__read > div { display: grid; gap: 4px; min-width: 0; padding-left: 12px; border-left: 1px solid var(--ink-4); }
-.cd-write__read .cd-l { overflow: hidden; text-overflow: ellipsis; }
-.cd-write__read .cd-l:last-child { font-size: 9px; letter-spacing: 2.4px; }
+.cd-k > .cd-l:last-child { overflow: hidden; text-overflow: ellipsis; }
 
-/* The field itself: four corner brackets, a tag, the words, a key. */
+.cd-controls { align-content: end; }
+.cd-toggles { display: inline-flex; gap: 2px; margin-right: -6px; }
+.cd-toggle { color: var(--ink-3) !important; padding: 7px 6px !important; position: relative; transition: color 0.15s ease; }
+.cd-toggle:hover { color: var(--ink-2) !important; }
+.cd-toggle.is-on { color: var(--ink) !important; }
+.cd-toggle.is-on::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 3px; height: 1px; background: var(--ink); }
+
+.cd-toast {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+  padding: 0 0 10px; margin-bottom: 4px;
+  animation: cd-in 0.2s ease both;
+}
+.cd-toast > .cd-l:first-child { color: var(--ink); white-space: normal; overflow-wrap: anywhere; }
+.cd-toast.is-error > .cd-l:first-child { color: var(--late); }
+.cd-toast.is-detail { position: absolute; max-width: 420px; }
+
+/* ----------------------------------- the line ---------------------------------- */
+
+.cd-write { position: absolute; display: grid; gap: 10px; animation: cd-in 0.5s ease both; }
+.cd-write__read { display: grid; opacity: 0; transition: opacity 0.2s ease; }
+.cd-write__read.is-on { opacity: 1; }
+.cd-write__read .cd-k { min-height: 24px; }
+
 .cd-write__field {
+  --c: var(--ink-3);
   position: relative;
-  display: flex; align-items: center; gap: 16px;
-  height: 58px; padding: 0 18px;
+  display: flex; align-items: center; gap: 10px;
+  height: 38px; padding: 0 12px;
   background:
-    linear-gradient(var(--c, var(--ink-3)), var(--c, var(--ink-3))) left top / var(--corner) 1px no-repeat,
-    linear-gradient(var(--c, var(--ink-3)), var(--c, var(--ink-3))) left top / 1px var(--corner) no-repeat,
-    linear-gradient(var(--c, var(--ink-3)), var(--c, var(--ink-3))) right top / var(--corner) 1px no-repeat,
-    linear-gradient(var(--c, var(--ink-3)), var(--c, var(--ink-3))) right top / 1px var(--corner) no-repeat,
-    linear-gradient(var(--c, var(--ink-3)), var(--c, var(--ink-3))) left bottom / var(--corner) 1px no-repeat,
-    linear-gradient(var(--c, var(--ink-3)), var(--c, var(--ink-3))) left bottom / 1px var(--corner) no-repeat,
-    linear-gradient(var(--c, var(--ink-3)), var(--c, var(--ink-3))) right bottom / var(--corner) 1px no-repeat,
-    linear-gradient(var(--c, var(--ink-3)), var(--c, var(--ink-3))) right bottom / 1px var(--corner) no-repeat,
-    linear-gradient(var(--ink-4), var(--ink-4)) left 18px bottom / calc(100% - 36px) 1px no-repeat,
-    rgba(5, 5, 6, 0.55);
+    linear-gradient(var(--c), var(--c)) left top / 6px 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) left top / 1px 6px no-repeat,
+    linear-gradient(var(--c), var(--c)) right top / 6px 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) right top / 1px 6px no-repeat,
+    linear-gradient(var(--c), var(--c)) left bottom / 6px 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) left bottom / 1px 6px no-repeat,
+    linear-gradient(var(--c), var(--c)) right bottom / 6px 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) right bottom / 1px 6px no-repeat,
+    rgba(236, 236, 232, 0.025);
   cursor: text;
+  transition: background-color 0.2s ease;
 }
-.cd-write__field:focus-within { --c: var(--ink); }
-.cd-write__field.is-small { height: 46px; padding: 0 14px; gap: 12px; }
-.cd-write__tag { color: var(--ink-3); padding-right: 16px; border-right: 1px solid var(--ink-4); line-height: 22px; }
-.cd-write__field.is-small .cd-write__tag { padding-right: 12px; letter-spacing: 0; font-size: 13px; }
-.cd-write__key { color: var(--ink-4); transition: color 0.2s ease; }
+.cd-write__field:focus-within { --c: var(--ink); background-color: rgba(236, 236, 232, 0.045); }
+.cd-write__field.is-small { height: 34px; padding: 0 10px; }
+.cd-write__tag { color: var(--ink-3); padding-right: 10px; border-right: 1px solid var(--ink-4); }
+.cd-write__field.is-small .cd-write__tag { letter-spacing: 0; font-size: 11px; font-weight: 400; }
+.cd-write__key { color: var(--ink-4); font-size: 11px; letter-spacing: 0; transition: color 0.2s ease; }
 .cd-write__key.is-on { color: var(--ink); }
+.cd-write__hint { opacity: 0; transition: opacity 0.2s ease; margin-top: -3px; }
+.cd-write:focus-within .cd-write__hint { opacity: 1; }
 
 .cd-input {
   flex: 1; min-width: 0;
   background: transparent; border: 0;
   color: var(--ink); caret-color: var(--ink);
-  font: 300 17px/24px 'Manrope Variable', Manrope, system-ui, sans-serif;
-  letter-spacing: -0.005em;
+  font: 400 12.5px/18px 'Manrope Variable', Manrope, system-ui, sans-serif;
+  letter-spacing: 0;
   padding: 0; outline: none;
   user-select: text; -webkit-user-select: text;
   touch-action: manipulation;
 }
-.cd-write__field.is-small .cd-input { font-size: 15px; }
-.cd-input::placeholder { color: rgba(236, 236, 232, 0.28); }
+.cd-write__field.is-small .cd-input { font-size: 12px; }
+.cd-input::placeholder { color: rgba(236, 236, 232, 0.3); }
 .cd .cd-input:focus, .cd .cd-input:focus-visible { outline: none !important; box-shadow: none !important; border-radius: 0 !important; }
 
-/* Toggles: TRACK HIGH ALL OFF · RINGS ON OFF. */
-.cd-controls { position: absolute; right: 40px; bottom: 76px; display: grid; gap: 12px; justify-items: end; animation: cd-in 0.4s ease both; }
-.cd-toggles { display: flex; align-items: center; gap: 4px; }
-.cd-toggles > .cd-dim { margin-right: 10px; }
-.cd-toggle { color: var(--ink-3) !important; padding: 8px 8px 6px !important; border-bottom: 1px solid transparent !important; transition: color 0.15s ease, border-color 0.15s ease; }
-.cd-toggle:hover { color: var(--ink-2) !important; }
-.cd-toggle.is-on { color: var(--ink) !important; border-bottom-color: var(--ink) !important; }
+/* ---------------------------------- the field ---------------------------------- */
 
-.cd-status { position: absolute; right: 40px; bottom: 40px; max-width: calc(100vw - 80px); overflow: hidden; text-overflow: ellipsis; }
-.is-detail .cd-status { right: auto; left: 40px; }
+.cd-fieldmarks { position: absolute; inset: 0; pointer-events: none; animation: cd-in 0.5s ease both; }
+.cd-fieldmarks > * { position: absolute; }
+.cd-center { width: 100px; text-align: center; }
+.cd-rim { color: var(--ink-3) !important; }
 
-/* ---------------------------------- the ruler ------------------------------- */
+/* Names beside trackers, steps, the lens and the ghost. */
+.cd-tag { position: absolute; pointer-events: none; display: grid; gap: 3px; }
+.cd-tag.is-left { text-align: right; justify-items: end; }
+.cd-ui.cd-tag { pointer-events: auto; padding: 6px 8px !important; margin: -6px -8px; }
+.cd-tag.is-track { animation: cd-in 0.4s ease both; transition: opacity 0.2s ease; }
+.cd-tag.is-track:hover .cd-l:first-child { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--ink-3); }
+.cd-tag.is-faded { opacity: 0.3; pointer-events: none; }
+.cd-tag.is-step { animation: cd-in 0.5s ease 0.55s both; }
+.cd-tag.is-step:hover .cd-l:first-child { color: var(--ink); }
+.cd-tag.is-ghost { animation: cd-in 0.25s ease both; }
+.cd-tag.is-ghost .cd-l:first-child { color: var(--ink-2); }
+.cd-tag.is-landed { animation: cd-land 3.2s ease both; }
+@keyframes cd-land { 0%, 30% { opacity: 0; } 40%, 85% { opacity: 1; } 100% { opacity: 0; } }
 
+/* The ruler of days. */
 .cd-ruler { position: absolute; width: 0; height: 100%; pointer-events: none; animation: cd-in 0.18s ease both; }
 .cd-ruler__line { position: absolute; left: 0; width: 1px; background: rgba(236, 236, 232, 0.35); }
 .cd-was { position: absolute; left: -10px; }
-.cd-slot { position: absolute; left: 0; transform: translateY(-50%); padding-left: 26px; color: var(--ink-3); transition: color 0.12s ease; }
+.cd-slot { position: absolute; left: 0; transform: translateY(-50%); padding-left: 24px; color: var(--ink-3) !important; transition: color 0.12s ease; }
 .cd-slot__tick { position: absolute; left: -6px; top: 50%; width: 12px; height: 1px; background: rgba(236, 236, 232, 0.45); }
-.cd-slot.is-on { color: var(--ink); }
+.cd-slot.is-on { color: var(--ink) !important; }
 .cd-slot.is-on::before { content: ''; position: absolute; left: -4.5px; top: 50%; width: 9px; height: 9px; margin-top: -4.5px; border-radius: 50%; background: var(--ink); }
 .cd-slot.is-on::after {
-  content: ''; position: absolute; left: 14px; right: -16px; top: -11px; bottom: -11px;
+  content: ''; position: absolute; left: 12px; right: -14px; top: -10px; bottom: -10px;
   background:
-    linear-gradient(var(--ink), var(--ink)) left top / 7px 1px no-repeat,
-    linear-gradient(var(--ink), var(--ink)) left top / 1px 7px no-repeat,
-    linear-gradient(var(--ink), var(--ink)) right top / 7px 1px no-repeat,
-    linear-gradient(var(--ink), var(--ink)) right top / 1px 7px no-repeat,
-    linear-gradient(var(--ink), var(--ink)) left bottom / 7px 1px no-repeat,
-    linear-gradient(var(--ink), var(--ink)) left bottom / 1px 7px no-repeat,
-    linear-gradient(var(--ink), var(--ink)) right bottom / 7px 1px no-repeat,
-    linear-gradient(var(--ink), var(--ink)) right bottom / 1px 7px no-repeat;
+    linear-gradient(var(--ink), var(--ink)) left top / 6px 1px no-repeat,
+    linear-gradient(var(--ink), var(--ink)) left top / 1px 6px no-repeat,
+    linear-gradient(var(--ink), var(--ink)) right top / 6px 1px no-repeat,
+    linear-gradient(var(--ink), var(--ink)) right top / 1px 6px no-repeat,
+    linear-gradient(var(--ink), var(--ink)) left bottom / 6px 1px no-repeat,
+    linear-gradient(var(--ink), var(--ink)) left bottom / 1px 6px no-repeat,
+    linear-gradient(var(--ink), var(--ink)) right bottom / 6px 1px no-repeat,
+    linear-gradient(var(--ink), var(--ink)) right bottom / 1px 6px no-repeat;
 }
 
-/* ---------------------------------- the panel ------------------------------- */
+/* ---------------------------------- the panel ---------------------------------- */
 
 .cd-panel {
   position: absolute;
-  display: flex; flex-direction: column; gap: 14px;
+  display: flex; flex-direction: column;
   overflow-y: auto; overscroll-behavior: contain;
   touch-action: pan-y;
-  padding-left: 28px;
+  padding-left: 22px;
   border-left: 1px solid var(--ink-4);
-  animation: cd-panel 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) 0.2s both;
+  animation: cd-panel 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.25s both;
   scrollbar-width: none;
 }
 .cd-panel::-webkit-scrollbar { display: none; }
-@keyframes cd-panel { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
-.cd-panel__top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 18px; }
+@keyframes cd-panel { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
+.cd-panel__top {
+  display: flex; justify-content: space-between; align-items: baseline;
+  padding-bottom: 9px; margin-bottom: 16px; border-bottom: 1px solid var(--ink-3);
+}
 .cd-title {
   display: block; width: 100%;
-  background: transparent; border: 0; resize: none; padding: 0; margin: 2px 0 0;
+  background: transparent; border: 0; resize: none; padding: 0; margin: 8px 0;
   color: var(--ink); caret-color: var(--ink);
-  font: 300 34px/40px 'Manrope Variable', Manrope, system-ui, sans-serif;
-  letter-spacing: -0.02em;
-  field-sizing: content; min-height: 40px; overflow: hidden;
+  font: 300 20px/26px 'Manrope Variable', Manrope, system-ui, sans-serif;
+  letter-spacing: -0.01em;
+  field-sizing: content; min-height: 26px; overflow: hidden;
   outline: none;
   user-select: text; -webkit-user-select: text;
   touch-action: manipulation;
 }
 .cd .cd-title:focus, .cd .cd-title:focus-visible { outline: none !important; box-shadow: none !important; }
-.cd-panel__block { display: grid; gap: 12px; padding-top: 22px; margin-top: 8px; border-top: 1px solid var(--ink-4); }
+.cd-panel__block { display: grid; gap: 8px; padding-top: 14px; margin-top: 14px; border-top: 1px solid var(--ink-4); }
+.cd-panel__block .cd-toggles { margin-left: -6px; }
 
-.cd-due { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
-.cd-due__big { font-size: 24px; line-height: 30px; letter-spacing: -0.01em; color: var(--ink); }
+.cd-due { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.cd-due__big { font-size: 14px; line-height: 20px; font-weight: 400; color: var(--ink); }
 
-.cd-slider { position: relative; height: 36px; margin-right: 26px; cursor: pointer; touch-action: none; }
+.cd-slider { position: relative; height: 26px; margin-right: 22px; cursor: pointer; touch-action: none; }
 .cd-slider__line { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--ink-3); }
-.cd-slider__tick { position: absolute; top: calc(50% - 3px); width: 1px; height: 6px; background: var(--ink-3); }
-.cd-slider__tick.is-major { top: calc(50% - 7px); height: 14px; background: var(--ink-2); }
-.cd-slider__none { position: absolute; left: calc(100% + 14px); top: calc(50% - 4px); width: 8px; height: 8px; border: 1px solid var(--ink-3); border-radius: 50%; }
+.cd-slider__tick { position: absolute; top: calc(50% - 2px); width: 1px; height: 4px; background: var(--ink-3); }
+.cd-slider__tick.is-major { top: calc(50% - 5px); height: 10px; background: var(--ink-2); }
+.cd-slider__none { position: absolute; left: calc(100% + 12px); top: calc(50% - 3.5px); width: 7px; height: 7px; border: 1px solid var(--ink-3); border-radius: 50%; }
 .cd-slider__dot {
-  position: absolute; top: 50%; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px;
+  position: absolute; top: 50%; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px;
   border-radius: 50%; background: var(--ink);
-  box-shadow: 0 0 0 5px #050506;
+  box-shadow: 0 0 0 4px #050506;
   transition: left 0.12s ease;
 }
-.cd-slider__ends { display: flex; justify-content: space-between; margin-top: -6px; }
+.cd-slider__ends { display: flex; justify-content: space-between; margin-top: -4px; }
+.cd-slider__ends .cd-l { font-size: 7px; }
 
-.cd-panel__actions { display: flex; gap: 28px; margin-top: auto; padding-top: 26px; }
+.cd-panel__actions { display: flex; gap: 22px; margin-top: auto; padding-top: 20px; }
 
-.cd-nosteps { position: absolute; width: 320px; text-align: center; pointer-events: none; animation: cd-in 0.5s ease 0.5s both; }
+.cd-nosteps { position: absolute; width: 320px; text-align: center; pointer-events: none; color: var(--ink-3) !important; animation: cd-in 0.5s ease 0.6s both; }
 
-/* ---------------------------------- portrait -------------------------------- */
+/* ---------------------------------- portrait ----------------------------------- */
 
-.cd.is-portrait .cd-write { left: 40px; right: 40px; width: auto; bottom: 40px; }
-.cd.is-portrait .cd-controls { right: auto; left: 40px; bottom: 170px; grid-auto-flow: column; gap: 28px; justify-items: start; }
-.cd.is-portrait .cd-status { bottom: 14px; left: 40px; right: 40px; }
-.cd.is-portrait .cd-panel { padding: 22px 20px 0; margin: 0 -20px; border-left: 0; border-top: 1px solid var(--ink-4); background: rgba(5, 5, 6, 0.88); }
+.cd.is-portrait .cd-write { left: 32px; right: 32px; bottom: 28px; }
+.cd.is-portrait .cd-controls { left: 32px; right: 32px; bottom: 150px; grid-template-columns: 1fr 1fr; column-gap: 28px; }
+.cd.is-portrait .cd-controls .cd-toast { grid-column: 1 / -1; }
+.cd.is-portrait .cd-toast.is-detail { left: 32px; right: 32px; bottom: 8px; max-width: none; }
+.cd.is-portrait .cd-panel { padding: 16px 16px 0; margin: 0 -16px; border-left: 0; border-top: 1px solid var(--ink-4); background: rgba(5, 5, 6, 0.9); }
 
 @media (max-width: 640px) {
-  .cd-brand { left: 20px; top: 22px; letter-spacing: 5px; }
-  .cd-count { right: 20px; top: 24px; }
-  .cd-write, .cd.is-portrait .cd-write { left: 20px; right: 20px; width: auto; bottom: 30px; }
-  .cd-write__read { gap: 10px; }
-  .cd-controls, .cd.is-portrait .cd-controls { left: 20px; right: auto; bottom: 160px; }
-  .cd-status, .cd.is-portrait .cd-status { left: 20px; right: 20px; bottom: 8px; }
+  .cd-brand { left: 20px; top: 20px; }
+  .cd-count { right: 20px; top: 22px; }
+  .cd.is-portrait .cd-write { left: 20px; right: 20px; bottom: 20px; }
+  .cd.is-portrait .cd-controls { left: 20px; right: 20px; grid-template-columns: 1fr; }
 }
+
+/* Dragging: the right column makes way for the ruler of days. */
+.cd-side { transition: opacity 0.18s ease; }
+.cd.is-drag .cd-side { opacity: 0; pointer-events: none; }

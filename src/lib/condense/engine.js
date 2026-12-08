@@ -35,6 +35,9 @@ function rng(seed) {
 }
 function gauss(r) { let u = 0, v = 0; while (!u) u = r(); while (!v) v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+/* Fast at first, then a long slow settle: how the camera moves. */
+const easeOut = (t) => 1 - Math.pow(1 - t, 4);
+const ZOOM_MS = 1100;
 const lerp = (a, b, t) => a + (b - a) * t;
 
 function group(cap, extra = []) {
@@ -68,6 +71,7 @@ export class Cloud {
     this.ringRn = [];
     // Camera: z 0 is the field, 1 is inside an opened entry.
     this.z = 0; this.zT = 0; this.zFrom = 0; this.zAt = 0;
+    this.outR = 1e5; this.outRFrom = 1e5;
     this.openId = null; this.sats = []; this.satDone = new Map();
     this.cloudDim = 1; this.cloudDimT = 1;
     this.lens = { x: 0, y: 0, r: 130, on: 0, onT: 0 };
@@ -91,20 +95,22 @@ export class Cloud {
     this.canvas.width = Math.round(w * dpr); this.canvas.height = Math.round(h * dpr);
     this.canvas.style.width = `${w}px`; this.canvas.style.height = `${h}px`;
     this.portrait = h > w * 1.1;
-    const top = this.portrait ? 110 : 92;
-    const bottom = this.portrait ? 250 : 200;   // room under the frame for the line and what it reads
-    const side = Math.max(240, Math.min(h - top - bottom, w - (this.portrait ? 80 : 360)));
-    // Centred in the room it has, so a tall screen does not leave a gap under it.
-    this.field = { cx: w / 2, cy: top + Math.max(side, h - top - bottom) / 2, side };
+    // The frame sits dead centre with nothing above or below it. On a wide
+    // screen the words go in the columns either side; on a tall one, under it.
+    let side;
     if (this.portrait) {
+      side = Math.max(240, Math.min(w - 80, h - 330));
+      this.field = { cx: w / 2, cy: Math.min(h / 2, 70 + side / 2 + Math.max(0, (h - 330 - side) / 2)), side };
       const s = Math.min(side * 0.62, h * 0.36);
-      this.panelTop = top + s + 40;
-      this.dframe = { cx: w / 2, cy: top + s / 2, side: s };
+      this.panelTop = 70 + s + 36;
+      this.dframe = { cx: w / 2, cy: 70 + s / 2, side: s };
     } else {
-      this.panelW = Math.max(340, Math.min(460, w * 0.34));
-      const room = w - this.panelW - 60;
-      const s = Math.min(side, room - 80);
-      this.dframe = { cx: 40 + room / 2, cy: this.field.cy, side: s };
+      side = Math.max(240, Math.min(h - 120, w - 2 * 270));
+      this.field = { cx: w / 2, cy: h / 2, side };
+      this.panelW = Math.max(290, Math.min(360, w * 0.26));
+      const room = w - this.panelW - 72;
+      const s = Math.min(side, room - 96);
+      this.dframe = { cx: 32 + room / 2, cy: h / 2, side: s };
     }
     this.cx = this.field.cx; this.cy = this.field.cy;
     this.R = side * 0.47;
@@ -119,13 +125,13 @@ export class Cloud {
 
   /** The frame as it is drawn now (it moves when an entry is opened). */
   frameNow() {
-    const e = ease(this.z), f = this.field, d = this.dframe;
+    const e = this.z, f = this.field, d = this.dframe;
     return { cx: lerp(f.cx, d.cx, e), cy: lerp(f.cy, d.cy, e), side: lerp(f.side, d.side, e) };
   }
 
   /** Field coordinates → the screen, through the camera. */
   cam(x, y) {
-    const e = ease(this.z);
+    const e = this.z;
     if (e < 0.0005 || this.openId == null) return [x, y];
     const [kx, ky] = this.pos.get(this.openId) || [this.cx, this.cy];
     const zoom = 1 + 3.2 * e;
@@ -141,32 +147,48 @@ export class Cloud {
     this.model = model;
     const r = rng(11);
     const cases = model.cases;
-    const sector = 360 / Math.max(1, cases.length);
     const scale = this.R / 400;
     const area = (this.w * this.h) / (1280 * 800);
 
     const want = model.entries.reduce((s, e) => s + e.size * 2.2, 0);
     const knotScale = want > 3600 ? 3600 / want : 1;
-    const hazeEach = Math.round(Math.min(1300, 4000 / Math.max(1, cases.length)));
-    const grain = Math.round(600 * area);
-    const total = grain + hazeEach * cases.length + 500 + Math.ceil(want * knotScale) + model.entries.length * 16 + 8;
+    const haze = 4200;
+    const grain = Math.round(520 * area);
+    const total = grain + haze + 260 + Math.ceil(want * knotScale) + model.entries.length * 16 + 8;
     const g = group(total, ['kind', 'ent']);
     let i = 0;
     const put = (x, y, a, sz, k, kind, ent) => {
       g.hx[i] = x; g.hy[i] = y; g.a[i] = a; g.sz[i] = sz; g.k[i] = k; g.d[i] = dampFor(k); g.kind[i] = kind; g.ent[i] = ent; g.ph[i] = r() * 6.283;
-      g.x[i] = first ? this.cx + (x - this.cx) * 0.04 : x; g.y[i] = first ? this.cy + (y - this.cy) * 0.04 : y;
+      // The first time, everything gathers out of a soft puff at the middle.
+      const gather = first && kind !== 0;   // the background grain is simply there
+      g.x[i] = gather ? this.cx + (x - this.cx) * 0.12 + gauss(r) * 18 : x; g.y[i] = gather ? this.cy + (y - this.cy) * 0.12 + gauss(r) * 18 : y;
       i++;
     };
     for (let j = 0; j < grain; j++) put(r() * this.w, r() * this.h, 0.04 + r() * 0.09, 0.8 + r() * 0.6, 0.02, 0, -1);
-    for (const c of cases) {
-      for (let j = 0; j < hazeEach; j++) {
-        const a = c.angle + gauss(r) * sector * 0.2;
-        const rn = 0.07 + Math.pow(r(), 0.8) * 0.93;
-        const [x, y] = this.polar(a, rn);
-        put(x, y, (0.2 + r() * 0.42) * (1.15 - rn * 0.95), 0.9 + r() * 0.9, 0.02 + r() * 0.02, 1, -1);
-      }
+    // Haze: an abstract scatter, not wedges. Points are drawn at random inside
+    // the frame and kept in proportion to a soft density: a few slow waves that
+    // make uneven clumps and voids, plus a wide glow around every entry, a
+    // little more toward the middle. Nothing radiates, so no spokes or web.
+    const half = this.R / 0.94;
+    const waves = Array.from({ length: 5 }, () => { const t = r() * 6.283, f = (1.4 + r() * 2.6) / half; return [Math.cos(t) * f, Math.sin(t) * f, r() * 6.283, 0.5 + r() * 0.5]; });
+    const glows = model.entries.map((e) => { const [x, y] = this.polar(e.angle, e.rn); return [x, y, (34 + Math.sqrt(e.size) * 4) * scale * 1.6, e.due == null ? 0.35 : 0.8]; });
+    const density = (x, y) => {
+      let n = 0; for (const [fx, fy, ph, w] of waves) n += Math.sin(x * fx + y * fy + ph) * w;
+      let d = 0.18 + Math.max(0, n) * 0.22;
+      for (const [gx, gy, sg, w] of glows) { const q = ((x - gx) ** 2 + (y - gy) ** 2) / (2 * sg * sg); if (q < 9) d += Math.exp(-q) * w; }
+      const rc = Math.hypot(x - this.cx, y - this.cy) / this.R;
+      return d * (1.15 - 0.45 * Math.min(1, rc));
+    };
+    let tries = 0;
+    for (let j = 0; j < haze && tries < haze * 40; tries++) {
+      const x = this.cx + (r() * 2 - 1) * half * 0.98, y = this.cy + (r() * 2 - 1) * half * 0.98;
+      const d = density(x, y);
+      if (r() * 1.6 > d) continue;
+      put(x, y, Math.min(0.75, (0.1 + r() * 0.3) * (0.55 + d * 0.6)), 0.7 + r() * 1.1, 0.02 + r() * 0.02, 1, -1);
+      j++;
     }
-    for (let j = 0; j < 500; j++) { const [x, y] = this.polar(r() * 360, Math.abs(gauss(r)) * 0.06); put(x, y, 0.35 + r() * 0.55, 0.9 + r() * 1, 0.04, 2, -1); }
+    // A faint warmth at the middle, where now is.
+    for (let j = 0; j < 260; j++) { const [x, y] = this.polar(r() * 360, Math.abs(gauss(r)) * 0.07); put(x, y, 0.2 + r() * 0.45, 0.8 + r() * 0.9, 0.04, 2, -1); }
 
     this.pos = new Map(); this.knotR = new Map(); this.entIndex = new Map(); this.lateIds = [];
     const starts = new Map();
@@ -302,6 +324,7 @@ export class Cloud {
 
   setZ(target) {
     if (this.zT === target) return;
+    this.outRFrom = this.outR;
     this.zFrom = this.z; this.zT = target; this.zAt = performance.now();
   }
 
@@ -348,10 +371,16 @@ export class Cloud {
   frame(now) {
     const ctx = this.ctx; const T = (now - this.t0) / 1000;
     const amp = this.calm ? 0 : 1;
-    // The zoom runs on a clock, eased, so it never overshoots.
-    const zt = Math.min(1, (now - this.zAt) / 720);
-    this.z = this.zFrom + (this.zT - this.zFrom) * zt;
-    const e = ease(this.z);
+    // The zoom runs on a clock: quick off the mark, then a long settle, never past.
+    const el = now - this.zAt;
+    this.z = this.zFrom + (this.zT - this.zFrom) * easeOut(Math.min(1, el / ZOOM_MS));
+    const e = this.z;
+    // Once zoomed in, what lies outside the square fades: the far edges first,
+    // the front moving in toward the frame. Zooming out, it comes back quickly.
+    const farthest = Math.hypot(this.w, this.h);
+    if (this.zT === 1) this.outR = farthest * (1 - ease(Math.min(1, Math.max(0, (el - 350) / 1150))));
+    else this.outR = this.outRFrom + (farthest - this.outRFrom) * Math.min(1, el / 450);
+    const D = this.dframe, outR = this.outR;
     this.cloudDim += (this.cloudDimT - this.cloudDim) * 0.12;
     this.lens.on += (this.lens.onT - this.lens.on) * 0.18;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -380,7 +409,15 @@ export class Cloud {
       g.x[i] += g.vx[i]; g.y[i] += g.vy[i];
       let a = g.a[i] * this.cloudDim;
       if (L.on > 0.01) { const d = Math.hypot(g.x[i] - L.x, g.y[i] - L.y); if (d < L.r) a = a + (g.a[i] - a) * L.on; }
-      if (camOn) a *= g.ent[i] === openEi ? 1 - e : fadeCloud;
+      if (camOn) {
+        if (g.ent[i] === openEi) a *= 1 - e;
+        else {
+          a *= fadeCloud;
+          const sx = kx + (g.x[i] - kx) * zoom + offX, sy = ky + (g.y[i] - ky) * zoom + offY;
+          const out = Math.max(Math.abs(sx - D.cx), Math.abs(sy - D.cy)) - D.side / 2;
+          if (out > 0) a *= Math.max(0, Math.min(1, (outR - out) / 90));
+        }
+      }
       g.m[i] = a;
     }
 

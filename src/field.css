@@ -133,3 +133,119 @@ a.fs-wire__row:hover .fs-wire__t { color: var(--ink); }
 .cd .pl-zoom button { color: var(--ink-2); padding: 6px 0; }
 .cd .pl-zoom button:hover { color: var(--ink); }
 .pl-hint { margin: 10px 0 0; white-space: normal !important; }
+
+/* ------------------------------- study plan ------------------------------- */
+
+.fs-frame__head .st-head__t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-frame__head .cd-toggles { flex: none; margin-top: -7px; }
+.st-axis { position: absolute; color: var(--ink-3) !important; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+.st-axis.is-req { color: var(--ink-2) !important; }
+.cd .st-start { position: absolute; left: 50%; top: 80px; transform: translateX(-50%); }
+
+/* The terms: a column of points a term, each standing where the last left off. */
+.cd .st-col { position: absolute; padding: 0 !important; background: none; }
+.st-col__n {
+  position: absolute; left: 0; right: 0; text-align: center;
+  font-size: 15px; line-height: 18px; font-weight: 300; color: var(--ink-2); font-variant-numeric: tabular-nums;
+  transition: color 0.15s ease, top 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.st-col.is-planned .st-col__n { color: var(--ink-3); }
+.st-col__label, .st-col__sub { position: absolute; left: 0; right: 0; text-align: center; white-space: nowrap; color: var(--ink-3) !important; transition: color 0.15s ease; }
+.st-col.is-now .st-col__sub { color: var(--ink) !important; }
+.st-col:hover .st-col__n, .st-col.is-on .st-col__n { color: var(--ink); }
+.st-col:hover .st-col__label, .st-col.is-on .st-col__label { color: var(--ink) !important; }
+.st-col.is-on .st-col__label::after { content: ''; display: block; width: 16px; height: 1px; margin: 6px auto 0; background: var(--ink); }
+
+/* The requirements: a band a group, a tile a course it takes. */
+.cd .st-band { position: absolute; padding: 0 !important; background: none; text-align: left; }
+.st-band__head { position: absolute; left: 8px; right: 8px; top: 6px; display: flex; justify-content: space-between; gap: 12px; }
+.st-band__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2) !important; transition: color 0.15s ease; }
+.st-band:hover .st-band__name, .st-band.is-on .st-band__name { color: var(--ink) !important; }
+.st-band.is-on .st-band__name { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--ink-2); }
+.st-tile { position: absolute; }
+
+/* The week. */
+.st-day { position: absolute; text-align: center; color: var(--ink-2) !important; }
+.st-blk { position: absolute; display: grid; align-content: start; gap: 3px; padding: 5px 6px; overflow: hidden; }
+.st-blk__t { font-size: 11.5px; line-height: 14px; color: var(--ink); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.st-blk.is-online .st-blk__t { color: var(--ink-2); }
+.st-blk__time { color: var(--ink-3) !important; white-space: nowrap; }
+
+/* The columns. */
+.st-title { overflow-wrap: anywhere; }
+.st-headacts { display: inline-flex; align-items: baseline; gap: 14px; }
+.st-dot { width: 5px; height: 5px; margin-top: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--ink-2); }
+.st-dot.is-done { background: var(--ink-2); box-shadow: none; }
+.st-dot.is-now, .st-dot.is-progress { background: linear-gradient(90deg, var(--ink) 50%, transparent 50%); box-shadow: inset 0 0 0 1px var(--ink); }
+.st-dot.is-todo { box-shadow: inset 0 0 0 1px var(--ink-4); }
+.st-ed__row .st-dot { flex: none; margin-top: 0; }
+.cd .st-row { cursor: default; }
+.st-row:hover .fs-row__title { text-decoration: none !important; }
+.st-row.is-void .fs-row__title { color: var(--ink-3); text-decoration: line-through !important; }
+.st-grade.is-a { color: var(--ink) !important; }
+.st-grade.is-d { color: var(--late) !important; }
+.st-note { font-size: 11.5px; line-height: 16px; color: var(--ink-3); }
+.st-kv__v { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink); text-align: right; }
+.st-meter { display: flex; gap: 2px; height: 3px; margin: 14px 0 6px; background: var(--ink-4); }
+.st-meter i { height: 3px; transition: width 0.6s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.st-meter .is-done { background: var(--ink); }
+.st-meter .is-now { background: var(--ink-2); }
+.st-meter .is-planned { background: var(--ink-3); }
+.cd .st-gpa { width: 100%; text-align: left; }
+.st-gpa__t { color: var(--ink-3) !important; transition: color 0.12s ease; }
+.st-gpa:hover .st-gpa__t, .st-gpa.is-on .st-gpa__t { color: var(--ink) !important; }
+.cd .st-check {
+  display: grid; grid-template-columns: 9px minmax(0, 1fr); gap: 10px; width: 100%;
+  padding: 8px 0 !important; text-align: left; border-bottom: 1px solid var(--ink-4) !important;
+}
+.st-check__box { width: 9px; height: 9px; margin-top: 4px; box-shadow: inset 0 0 0 1px var(--ink-2); }
+.st-check.is-done .st-check__box { background: var(--ink-3); box-shadow: none; }
+.st-check__t { font-size: 12px; line-height: 17px; color: var(--ink-2); transition: color 0.12s ease; }
+.st-check.is-done .st-check__t { color: var(--ink-3); text-decoration: line-through; }
+.st-check:hover .st-check__t { color: var(--ink); }
+.st-rules { margin: 4px 0 0; padding: 0 0 0 14px; font-size: 11.5px; line-height: 17px; color: var(--ink-3); }
+.st-rules li { margin-top: 6px; }
+.cd-k.st-acts { justify-content: flex-start; flex-wrap: wrap; gap: 4px 20px; margin-top: 16px; border-bottom: 0; }
+.cd .st-quiet { color: var(--ink-3); transition: color 0.12s ease; }
+.cd .st-quiet:hover { color: var(--ink); }
+.cd .st-danger:hover { color: var(--late) !important; }
+.st-confirm { display: grid; gap: 6px; margin-top: 12px; }
+
+/* The editor. */
+.st-form { display: grid; gap: 12px; margin: 4px 0 8px; }
+.st-f { display: grid; gap: 2px; }
+.st-f--row { display: flex; justify-content: space-between; align-items: center; }
+.cd .st-in {
+  width: 100%; min-width: 0; margin: 0; padding: 5px 0 !important;
+  border: 0; border-bottom: 1px solid var(--ink-4) !important; border-radius: 0; background: transparent;
+  font-family: inherit; font-size: 12.5px; line-height: 17px; font-weight: 400; color: var(--ink);
+  outline: none; user-select: text; -webkit-user-select: text;
+}
+.cd .st-in:focus, .cd .st-in:focus-visible { outline: none !important; box-shadow: none !important; border-bottom-color: var(--ink-2) !important; }
+.st-in::placeholder { color: rgba(236, 236, 232, 0.3); }
+.cd .st-in--big { font-size: 18px; line-height: 24px; font-weight: 300; }
+.cd .st-in--code { flex: 1 1 auto; font-size: 11.5px; letter-spacing: 0.6px; text-transform: uppercase; }
+.cd .st-in--num { flex: none; width: 34px; text-align: right; -moz-appearance: textfield; appearance: textfield; }
+.st-in--num::-webkit-inner-spin-button, .st-in--num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.st-unit { flex: none; letter-spacing: 1px !important; }
+.cd .st-sel {
+  flex: none; max-width: 100%; padding: 4px 0 !important; border: 0; border-radius: 0; background: transparent;
+  width: auto; color: var(--ink); color-scheme: dark; cursor: pointer; outline: none;
+  -webkit-appearance: none; appearance: none; background-image: none !important;
+}
+.st-sel option { background: #0b0b0c; color: #ececE8; font-size: 12px; letter-spacing: 0; text-transform: none; }
+.cd .st-sel--add { color: var(--ink-3); }
+.cd .st-sel--add:hover { color: var(--ink); }
+.st-ed { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 12px 0 10px; border-bottom: 1px solid var(--ink-4); }
+.st-ed__row { display: flex; align-items: center; gap: 8px; }
+.st-ed.is-void .st-in { color: var(--ink-3); }
+.cd .st-x { flex: none; width: 18px; color: var(--ink-3); font-size: 15px; line-height: 15px; transition: color 0.12s ease; }
+.cd .st-x:hover { color: var(--late); }
+.st-chips { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: center; padding-top: 4px; }
+.cd .st-chip { color: var(--ink-2); padding: 4px 0; transition: color 0.12s ease; }
+.cd .st-chip:hover { color: var(--late); }
+.cd .st-met { flex: none; color: var(--ink-3); padding: 4px 0; transition: color 0.12s ease; }
+.cd .st-met.is-on { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
+.st-ed__by { margin-left: 13px; font-size: 11px; line-height: 15px; color: var(--ink-3); }
+.cd .st-ed__row .st-in { flex: 1 1 0; width: auto; }
+.cd .st-ed__row .st-in--num { flex: none; width: 34px; }

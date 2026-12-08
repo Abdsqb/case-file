@@ -108,7 +108,7 @@ const BUILD_MS = 2300;
  * is a screen that appears instantly, never a blank one.
  */
 /* The screens with a details rail down their left side (ui/Rail.jsx). */
-const RAIL_VIEWS = new Set(['dashboard', 'cases', 'studyplan']);
+const RAIL_VIEWS = new Set(['dashboard', 'cases']);
 
 function BuildStage({ stamp, children }) {
   const [building, setBuilding] = useState(true);
@@ -261,11 +261,8 @@ export default function App() {
   } else if (view === 'calendar') {
     // Full screen once the cases are in (below); nothing in the shell before.
     body = null;
-  } else if (view === 'studyplan') {
-    // The degree: terms, courses, requirements and GPA (views/StudyPlan.jsx).
-    body = <StudyPlan now={now} />;
-  } else if (view === 'plan') {
-    // Full screen (below): it has its own data, so it needs no cases first.
+  } else if (view === 'plan' || view === 'studyplan') {
+    // Full screen (below): they have their own data, so they need no cases first.
     body = null;
   } else if (view === 'reporting') {
     // Full screen once the cases are in (below).
@@ -284,10 +281,10 @@ export default function App() {
   }
   /* The other screens of points are drawn the same way: full screen, a ruled
      frame in the middle, and the points morph from one to the next. */
-  if (view === 'plan') {
+  if (view === 'plan' || view === 'studyplan') {
     return (
       <Suspense fallback={<div className="cd" />}>
-        <Plan onGo={go} />
+        {view === 'plan' ? <Plan onGo={go} /> : <StudyPlan now={now} onGo={go} />}
       </Suspense>
     );
   }

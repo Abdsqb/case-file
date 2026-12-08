@@ -29,18 +29,15 @@ import { buildModel, dayLabel, dueText, laterSlots, noonOf, readLine, rnFor, sta
 import * as clerk from '../lib/clerk.js';
 import { dailySeries, dayDiff, flattenEntries, globalStats } from '../lib/metrics.js';
 import useTypewriter from '../ui/useTypewriter.js';
-import { NAV } from '../ui/nav.js';
+import ScreenRuler, { Wordmark, menuRuler, screenAt, screenRuler, screensFor } from '../ui/ScreenRuler.jsx';
 
 const TRACK_KEY = 'casefile:cloud:track';
 const RINGS_KEY = 'casefile:cloud:rings';
 const HOLD_MS = 220;
 const MOVE_PX = 10;
 const RINGS = [{ days: 1, label: 'TOMORROW' }, { days: 7, label: '1 WEEK' }, { days: 14, label: '2 WEEKS' }];
-/* The other screens, in the order the pull-down ruler lists them. */
-const VIEW_ORDER = ['calendar', 'plan', 'reporting', 'studyplan', 'cases', 'settings'];
-const VIEWS = VIEW_ORDER.map((id) => NAV.find((n) => n.id === id)).filter(Boolean);
-const VIEW_GAP = 44;
-const VIEW_DEAD = 30;
+/* The other screens, for the pull-down ruler (ui/ScreenRuler.jsx). */
+const VIEWS = screensFor('dashboard');
 
 const readStr = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const writeStr = (k, v) => { try { localStorage.setItem(k, String(v)); } catch { /* private mode */ } };
@@ -256,21 +253,8 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     return { x, top, gap, rows: S.current.slots.map((s, k) => top + k * gap) };
   };
 
-  // The ruler of screens hangs from where the pull started, kept on the screen.
-  // The row follows how far the finger has travelled, not where it is, so a
-  // pull that starts low still steps through every screen: the steps shrink to
-  // fit the room below the finger. The first stretch picks nothing (let go there
-  // to cancel).
-  const viewsRuler = (x0, y0) => {
-    const { w, h } = S.current.size;
-    const top = Math.max(84, Math.min(y0 + 56, h - 40 - (VIEWS.length - 1) * VIEW_GAP));
-    const step = Math.max(18, Math.min(VIEW_GAP, (h - 16 - y0 - VIEW_DEAD) / VIEWS.length));
-    return { x: Math.max(40, Math.min(x0 - 10, w - 220)), top, y0: Math.min(y0, top - 24), start: y0, step };
-  };
-  const viewAt = (vr, y) => {
-    const t = y - vr.start - VIEW_DEAD;
-    return t < 0 ? -1 : Math.min(VIEWS.length - 1, Math.floor(t / vr.step));
-  };
+  const viewsRuler = (x0, y0) => screenRuler(x0, y0, S.current.size.w, S.current.size.h, VIEWS.length);
+  const viewAt = (vr, y) => screenAt(vr, y, VIEWS.length);
 
   const lensUpdate = (x, y) => {
     const cloud = engine.current;
@@ -488,37 +472,15 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     >
       <canvas ref={canvasRef} className="cd-canvas" aria-hidden="true" />
 
-      <button
-        type="button"
-        className="cd-ui cd-brand"
-        onClick={() => setViews((v) => (v ? null : { x: 32, top: 92, y0: 62, pick: -1, menu: true }))}
-        aria-expanded={!!views?.menu}
-        title="Other screens (or pull down on empty space)"
-      >
-        CASE FILE<span aria-hidden="true">{views?.menu ? '−' : '+'}</span>
-      </button>
+      <Wordmark open={!!views?.menu} onToggle={() => setViews((v) => (v ? null : menuRuler()))} />
 
       {/* The ruler of screens: pulled down from empty space, or opened from the wordmark. */}
-      {views ? (
-        <nav className={`cd-views${views.menu ? ' is-menu cd-ui' : ''}`} style={{ left: views.x, top: 0 }} aria-label="Screens">
-          <div className="cd-views__veil" style={{ top: views.y0 - 40, height: views.top + (VIEWS.length - 1) * VIEW_GAP - views.y0 + 80 }} />
-          <div className="cd-l cd-dim cd-views__head" style={{ top: views.y0 - 6 }}>GO TO</div>
-          <div className="cd-ruler__line" style={{ top: views.y0 + 12, height: views.top + (VIEWS.length - 1) * VIEW_GAP - views.y0 - 4 }} />
-          {VIEWS.map((v, k) => (
-            <button
-              key={v.id}
-              type="button"
-              tabIndex={views.menu ? 0 : -1}
-              className={`cd-l cd-slot cd-views__row${k === views.pick ? ' is-on' : ''}`}
-              style={{ top: views.top + k * VIEW_GAP }}
-              onClick={() => { setViews(null); onGo?.(v.id); }}
-              onPointerEnter={() => { if (views.menu) setViews((cur) => (cur ? { ...cur, pick: k } : cur)); }}
-            >
-              <span className="cd-slot__tick" />{v.label.toUpperCase()}
-            </button>
-          ))}
-        </nav>
-      ) : null}
+      <ScreenRuler
+        ruler={views}
+        list={VIEWS}
+        onGo={(id) => { setViews(null); onGo?.(id); }}
+        onHover={(k) => setViews((cur) => (cur ? { ...cur, pick: k } : cur))}
+      />
 
       {/* Either side of the frame: what the field means, and what is in it. */}
       {ready && inField && !cloud.portrait ? (

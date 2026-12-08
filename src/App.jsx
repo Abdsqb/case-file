@@ -246,12 +246,8 @@ export default function App() {
       />
     );
   } else if (view === 'calendar') {
-    // Two calendars: the entry month, which is every dated entry in the
-    // archive, and the class timetable, which is the bundled .ics with those
-    // same projects hung on it — a case named after a course puts that
-    // course's quizzes, exams, readings and deadlines onto its classes.
-    // onSelectCase is what lets an entry on the month open its case file.
-    body = <Calendar now={now} projects={projects} onSelectCase={openCase} />;
+    // Full screen once the cases are in (below); nothing in the shell before.
+    body = null;
   } else if (view === 'studyplan') {
     // The degree: terms, courses, requirements and GPA (views/StudyPlan.jsx).
     body = <StudyPlan now={now} />;
@@ -271,6 +267,14 @@ export default function App() {
   if (view === 'dashboard' && loaded && !(loadError && projects.length === 0)) {
     return (
       <Condense projects={projects} now={now} onMutate={refresh} onGo={go} onOpenCase={openCase} />
+    );
+  }
+  /* The calendar is drawn the same way: full screen, the days in a ruled frame. */
+  if (view === 'calendar' && loaded) {
+    return (
+      <Suspense fallback={<div className="cd" />}>
+        <Calendar projects={projects} now={now} onMutate={refresh} onGo={go} onOpenCase={openCase} />
+      </Suspense>
     );
   }
 

@@ -1,30 +1,34 @@
 /**
- * Calendar.jsx — two calendars over the same days, read-only.
+ * Calendar.jsx — the days, in the cloud's language.
  *
- *   Entries    — a month at a time: every dated entry in the archive, on the day
- *                it is due, whatever case it belongs to
- *   Classes    — the timetable proper, a week at a time, one column per day
+ * Full screen, like the dashboard: the month (or the class week) in a ruled
+ * frame in the middle, the chosen day on the left, the month's numbers on the
+ * right. Nothing is a card.
  *
- * Both sit beside Next class · Today · Term, the three things you check between
- * rooms, and the switch between them is in the header.
+ *   tap a day          it opens on the left: what is due, the classes
+ *   drag an entry      onto another day; it keeps its time, and can be undone
+ *   swipe / scroll     the next or previous month (or week)
+ *   pull down          on empty space: the other screens
+ *   ← → T M W          month back and on, today, month, classes
  *
- * The timetable's source of truth is the registrar's own .ics, imported raw and
- * parsed at load. Nothing there is transcribed by hand, which means next term is
- * a file swap: drop the new export over src/data/class-calendar.ics and the
- * whole screen follows — courses, rooms, holidays, term length. The entry month
- * is the archive itself, live from the API like every other screen.
+ * The class week is the registrar's .ics (uploaded in Settings, or the bundled
+ * one), with a course's quizzes, exams and readings hung on its blocks.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import '@fontsource-variable/manrope';
+import '../condense.css';
+import '../calendar.css';
+import { TIMETABLE_CHANGED, getTimetable, updateTask } from '../lib/api.js';
+import { addDays, fmtTime, minutesOf, parseCalendar, sameDay, startOfDay, weekStartOf } from '../lib/ics.js';
+import { caseColor } from '../ui/nav.js';
+import ScreenRuler, { Wordmark, buzz, menuRuler, screenAt, screenRuler, screensFor } from '../ui/ScreenRuler.jsx';
+import sampleIcs from '../data/class-calendar.ics?raw';
 
-import { Card, CardHead, EmptyState, Meter, Metric, Pill } from '../ui/primitives.jsx'
-import { SegmentIsland } from '../ui/CaseIslands.jsx'
-import { addDays, fmtTime, minutesOf, parseCalendar, sameDay, startOfDay, weekStartOf } from '../lib/ics.js'
-import { statusTone } from '../lib/metrics.js'
-import { TIMETABLE_CHANGED, getTimetable } from '../lib/api.js'
-import sampleIcs from '../data/class-calendar.ics?raw'
+const MODE_KEY = 'casefile:calendar:mode';
+const readStr = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
+const writeStr = (k, v) => { try { localStorage.setItem(k, String(v)); } catch { /* private mode */ } };
+
 
 /* The repo ships a fictional sample so a fresh clone builds and this screen has
    something to draw. A real schedule is personal — course names, buildings, room
@@ -32,12 +36,12 @@ import sampleIcs from '../data/class-calendar.ics?raw'
    wins whenever it is present. A glob rather than a plain import because the
    local file legitimately does not exist most of the time, and a static import
    of a missing file is a build error. */
-const overrides = import.meta.glob('../data/*.local.ics', {
+const localIcs = import.meta.glob('../data/*.local.ics', {
   query: '?raw',
   import: 'default',
   eager: true,
 })
-const bundledIcs = Object.values(overrides)[0] ?? sampleIcs
+const bundledIcs = Object.values(localIcs)[0] ?? sampleIcs
 
 /* The timetable uploaded in Settings lives in the database, so the hosted app
    has it too, and it wins over anything bundled. Fetched once per session and
@@ -64,10 +68,6 @@ const DAY_LABEL = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 /* Monday first, and Sunday last rather than first — a class week reads Mon→Sun. */
 const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0]
-
-function cx(...parts) {
-  return parts.filter(Boolean).join(' ')
-}
 
 /* ---- course work, hung off the timetable ---------------------------------
    The entries on a case are a title and a date and nothing else, so which
@@ -109,35 +109,6 @@ const KIND_LABEL = {
   due: 'Entry',
 }
 
-/* The same shape standing() returns for a meeting, so both readouts can wear
-   the same state line. Measured in whole days rather than hours: an entry is
-   dated, not timed, and "in 19 hours" would be inventing a precision the data
-   does not have. */
-/* What the chip says to a screen reader. The visual readout is aria-hidden like
-   ScheduleTip's, so this is the only version that actually reaches assistive
-   tech and the two must not drift apart in content. */
-function workLabel(item, nowTs) {
-  const when = item.due.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
-  const kind = KIND_LABEL[item.kind] || 'Entry'
-  /* The wash that marks a high-priority entry on the month grid is colour and
-     nothing else, so it has to be said here or it does not exist for anyone
-     reading with the screen off. */
-  const flag = item.priority === 'high' ? ' High priority.' : ''
-  return `${kind}: ${item.title}.${flag} ${item.course}, ${when} — ${workStanding(item, nowTs).text}`
-}
-
-function workStanding(item, nowTs) {
-  if (item.done) return { tone: 'past', text: 'closed' }
-  const days = Math.round((startOfDay(item.due) - startOfDay(nowTs)) / 86400000)
-  if (days < 0) {
-    const late = -days
-    return { tone: 'live', text: `${late} ${late === 1 ? 'day' : 'days'} overdue` }
-  }
-  if (days === 0) return { tone: 'soon', text: 'today' }
-  if (days === 1) return { tone: 'soon', text: 'tomorrow' }
-  return { tone: 'later', text: `in ${days} days` }
-}
-
 function norm(value) {
   return String(value || '').toLowerCase().replace(/\s+/g, ' ').trim()
 }
@@ -149,151 +120,10 @@ function chipLabel(title) {
   return String(title).replace(/\s*\([^)]*\)\s*$/, '').trim() || String(title)
 }
 
-function dayKeyOf(date) {
-  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
-}
-
 function fmtDay(date) {
   return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 }
 
-/* ---- the entry month ------------------------------------------------------
-   The timetable is about course work: entries on cases named after a course,
-   hung on the class they belong to. The month asks the opposite question —
-   what is due, on what day — and so it takes every dated entry in the archive
-   whether or not its case has a class attached to it. */
-
-function startOfMonth(ts) {
-  const d = new Date(ts)
-  return new Date(d.getFullYear(), d.getMonth(), 1)
-}
-
-/* How many entries a cell lists before it starts counting them instead. This
-   and the cell's minimum height in the stylesheet are one decision in two
-   places: the cell holds CELL_MAX rows plus the "+n more" line, and it has to
-   be a fixed height or the weeks stop being the same size as each other. */
-const CELL_MAX = 4
-
-/* What colours a chip. statusTone is the app's one definition of the deadline
-   window — the same call the entry rows and the case graph make — so a date
-   that reads amber on the dashboard cannot read white here. */
-function entryTone(item, nowTs) {
-  if (item.done) return 'done'
-  const tone = statusTone(item.due.getTime(), nowTs)
-  if (tone === 'overdue') return 'late'
-  if (tone === 'soon') return 'soon'
-  return 'open'
-}
-
-/**
- * The month grid.
- *
- * Days from the months either side are drawn rather than left blank, dimmed and
- * with their entries still on them: the last three days of the month you are
- * leaving are exactly what you want to see on the first row of the next one.
- */
-function MonthGrid({ month, nowTs, hot, onEnter, onLeave, onOpen }) {
-  return (
-    <div className="month">
-      <div className="month__dow" aria-hidden="true">
-        {WEEK_ORDER.map((d) => (
-          <span key={d} className="month__dowcell">{DAY_LABEL[d]}</span>
-        ))}
-      </div>
-
-      <div className="month__grid">
-        {month.cells.map((cell) => (
-          <div
-            key={cell.date.getTime()}
-            className={cx('moncell', cell.out && 'is-out', cell.today && 'is-today')}
-          >
-            <div className="moncell__head">
-              <span className="moncell__num">{cell.date.getDate()}</span>
-            </div>
-
-            <div className="moncell__list">
-              {cell.items.slice(0, CELL_MAX).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={cx(
-                    'enttag',
-                    `enttag--${entryTone(item, nowTs)}`,
-                    /* Priority is a second thing about an entry, so it is drawn
-                       in a second channel: the left rule keeps saying when this
-                       is due, and the wash behind it says it is a high one.
-                       Only while it is open — a closed entry has no priority
-                       worth shouting about. */
-                    item.priority === 'high' && !item.done && 'is-high',
-                    hot && hot.work === item && 'is-hot'
-                  )}
-                  /* The readout is decoration for the pointer; this is what
-                     actually reaches assistive tech, and it is the same
-                     sentence the chips on the timetable carry. */
-                  aria-label={workLabel(item, nowTs)}
-                  onMouseEnter={(e) => onEnter(item, e.currentTarget)}
-                  onMouseLeave={onLeave}
-                  onFocus={(e) => onEnter(item, e.currentTarget)}
-                  onBlur={onLeave}
-                  onClick={() => onOpen(item)}
-                >
-                  {chipLabel(item.title)}
-                </button>
-              ))}
-
-              {/* The cell is a fixed height — it has to be, or the weeks stop
-                  matching each other — so the entries past the fourth are
-                  counted rather than left to slide out of a hidden overflow
-                  where nothing says they exist. */}
-              {cell.items.length > CELL_MAX ? (
-                <span
-                  className="enttag enttag--more"
-                  title={cell.items.slice(CELL_MAX).map((i) => i.title).join(', ')}
-                >
-                  {`+${cell.items.length - CELL_MAX} more`}
-                </span>
-              ) : null}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* The same month as a list, shown only on a phone (mobile.css): seven
-          columns on a 390px screen leave a chip room for two letters, so the
-          grid stays as the shape of the month and this is where it is read. */}
-      <ol className="month__agenda">
-        {month.cells.filter((cell) => !cell.out && cell.items.length).map((cell) => (
-          <li key={cell.date.getTime()} className={cx('agenda__day', cell.today && 'is-today')}>
-            <span className="agenda__date">
-              {cell.date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' })}
-            </span>
-            <div className="agenda__items">
-              {cell.items.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={cx('agenda__item', `agenda__item--${entryTone(item, nowTs)}`, item.done && 'is-done')}
-                  aria-label={workLabel(item, nowTs)}
-                  onClick={() => onOpen(item)}
-                >
-                  <span className="agenda__title">{item.title}</span>
-                  <span className="agenda__meta">{item.course} · {workStanding(item, nowTs).text}</span>
-                </button>
-              ))}
-            </div>
-          </li>
-        ))}
-      </ol>
-    </div>
-  )
-}
-
-/**
- * Everything the hover readout shows, as one sentence.
- *
- * The visual tip is aria-hidden; this is what actually reaches assistive tech,
- * so the two must not drift apart in content.
- */
 function blockLabel(meeting, series, nowTs) {
   const bits = [
     meeting.summary,
@@ -405,912 +235,796 @@ function packDay(list) {
   return out
 }
 
-/**
- * The hover readout for one meeting.
- *
- * Portalled to the body because the lane it sits in is `overflow: hidden` — a
- * tip rendered inside a block would be clipped to the block. Position is
- * measured after a hidden first paint rather than assumed, so the tip can flip
- * to the other side of a block near the right edge and still be clamped into
- * the viewport vertically.
- */
-function useTipPosition(anchor, subject) {
-  const ref = useRef(null)
-  const [pos, setPos] = useState(null)
+/* --------------------------------- layout --------------------------------- */
 
+const MOVE_PX = 10;
+const SWIPE_PX = 60;
+const MONTH_HEAD = 30;
+const WEEK_HEAD = 46;
+const WEEK_AXIS = 34;
+const SCREENS = screensFor('calendar');
+
+/* The frame sits where the cloud's does, with the same columns either side; a
+   portrait screen puts the day under it. */
+function layoutFor(w, h) {
+  if (w < 900 || h > w * 1.1) {
+    const x0 = 24, x1 = w - 24, y0 = 72;
+    const y1 = y0 + Math.min(x1 - x0, Math.round(h * 0.56));
+    return { portrait: true, frame: { x0, x1, y0, y1 }, left: { left: 24, top: y1 + 28, width: w - 48, maxHeight: h - y1 - 48 }, right: null };
+  }
+  const side = Math.round(Math.min(280, Math.max(196, (w - 560) / 2 - 72)));
+  const frame = { x0: 32 + side + 40, x1: w - 32 - side - 40, y0: 60, y1: h - 60 };
+  return {
+    portrait: false,
+    frame,
+    left: { left: 32, top: frame.y0, width: side, maxHeight: frame.y1 - frame.y0 },
+    right: { right: 32, top: frame.y0, width: side, maxHeight: frame.y1 - frame.y0 - 60 },
+  };
+}
+
+const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+const DOW3 = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const DAY_LONG = (d) => d.toLocaleDateString(undefined, { weekday: 'long' });
+const MONTH_UP = (d) => d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }).toUpperCase();
+const SHORT = (d) => `${DOW3[d.getDay()]} ${d.getDate()}`;
+const short = (s, n = 30) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+const lateBy = (item, today) => Math.round((today - startOfDay(item.due)) / 86400000);
+
+/* The ruled edge of the frame: hairline sides, fine ticks, longer ticks where a
+   column or row meets the edge, crosshairs at the corners and a small cross at
+   every inner corner of the grid. One path, drawn once per size. */
+function framePath(W, H, xs, ys, top = 0) {
+  let d = '';
+  const arm = 14;
+  for (const [x, y] of [[0, 0], [W, 0], [0, H], [W, H]]) d += `M${x - arm} ${y}H${x + arm}M${x} ${y - arm}V${y + arm}`;
+  for (let x = 10; x < W - 4; x += 10) d += `M${x} 0v3M${x} ${H}v-3`;
+  for (let y = 10; y < H - 4; y += 10) d += `M0 ${y}h3M${W} ${y}h-3`;
+  for (const x of xs) d += `M${x} 0v8M${x} ${H}v-8`;
+  for (const y of ys) d += `M0 ${y}h8M${W} ${y}h-8`;
+  const cross = [];
+  for (const x of xs) for (const y of ys) cross.push(`M${x - 4} ${y}h8M${x} ${y - 4}v8`);
+  if (top) for (const x of xs) cross.push(`M${x} ${top - 4}v8`);
+  return { edge: d, cross: cross.join('') };
+}
+
+/* ---------------------------------- view ---------------------------------- */
+
+export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) {
+  const nowTs = Number.isFinite(now) ? now : Date.now();
+  const today = startOfDay(nowTs);
+  const rootRef = useRef(null);
+
+  const [size, setSize] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
   useLayoutEffect(() => {
-    const el = ref.current
-    if (!el || !anchor) return
-    const GAP = 10
-    const EDGE = 8
-    const { width: w, height: h } = el.getBoundingClientRect()
-    const vw = window.innerWidth
-    const vh = window.innerHeight
+    const on = () => setSize({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+  const L = layoutFor(size.w, size.h);
+  const F = L.frame, FW = F.x1 - F.x0, FH = F.y1 - F.y0;
 
-    // Beside the anchor, on whichever side has room; never on top of it.
-    let left = anchor.right + GAP
-    if (left + w > vw - EDGE) left = anchor.left - GAP - w
-    if (left < EDGE) left = Math.min(Math.max(EDGE, anchor.left), vw - w - EDGE)
+  /* ---- the timetable ---- */
+  const stored = useStoredTimetable();
+  const loadingTimetable = stored === undefined;
+  const icsText = stored || (loadingTimetable ? '' : bundledIcs);
+  const { series, meetings } = useMemo(() => parseCalendar(icsText), [icsText]);
+  const seriesById = useMemo(() => new Map(series.map((x) => [x.id, x])), [series]);
 
-    let top = anchor.top + anchor.height / 2 - h / 2
-    top = Math.min(Math.max(EDGE, top), vh - h - EDGE)
-    setPos({ top, left })
-  }, [subject, anchor])
-
-  return [ref, pos]
-}
-
-/**
- * The hover readout for one piece of course work — the same object the chip
- * under a day header or on a class block stands for.
- *
- * Shares ScheduleTip's furniture and its positioning deliberately: a chip and a
- * block are both things on this grid you point at to ask "what is this", and
- * two readouts that looked different would imply a distinction that is not
- * there.
- */
-function WorkTip({ item, anchor, nowTs }) {
-  const [ref, pos] = useTipPosition(anchor, item)
-  if (typeof document === 'undefined') return null
-
-  const state = workStanding(item, nowTs)
-  const dayLine = item.due.toLocaleDateString(undefined, {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-  })
-
-  return createPortal(
-    <div
-      ref={ref}
-      className="schedtip"
-      aria-hidden="true"
-      style={{ top: pos ? pos.top : -9999, left: pos ? pos.left : -9999 }}
-    >
-      <div className="schedtip__title">{item.title}</div>
-      <div className={cx('schedtip__state', `schedtip__state--${state.tone}`)}>{state.text}</div>
-
-      <dl className="schedtip__rows">
-        <div className="schedtip__row">
-          <dt>What</dt>
-          <dd>{KIND_LABEL[item.kind] || 'Entry'}</dd>
-        </div>
-        <div className="schedtip__row">
-          <dt>Course</dt>
-          <dd>{item.course}</dd>
-        </div>
-        {item.priority === 'high' ? (
-          <div className="schedtip__row">
-            <dt>Priority</dt>
-            <dd className="hot">High</dd>
-          </div>
-        ) : null}
-        <div className="schedtip__row">
-          <dt>{ON_CLASS.has(item.kind) ? 'On' : 'Due'}</dt>
-          <dd>
-            {dayLine}
-            <span className="schedtip__sub">
-              {ON_CLASS.has(item.kind)
-                ? 'at the class that day'
-                : 'by the end of the day'}
-            </span>
-          </dd>
-        </div>
-      </dl>
-    </div>,
-    document.body
-  )
-}
-
-function ScheduleTip({ meeting, series, anchor, nowTs }) {
-  const [ref, pos] = useTipPosition(anchor, meeting)
-
-  if (typeof document === 'undefined') return null
-
-  const state = standing(meeting, nowTs)
-  const dayLine = meeting.start.toLocaleDateString(undefined, {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-  })
-  const durationMin = Math.round((meeting.end - meeting.start) / 60000)
-
-  return createPortal(
-    <div
-      ref={ref}
-      className="schedtip"
-      // The block carries the same content in its aria-label, so this is
-      // decoration for the pointer and must not be announced twice.
-      aria-hidden="true"
-      style={{ top: pos ? pos.top : -9999, left: pos ? pos.left : -9999 }}
-    >
-      <div className="schedtip__title">{meeting.summary}</div>
-      <div className={cx('schedtip__state', `schedtip__state--${state.tone}`)}>{state.text}</div>
-
-      <dl className="schedtip__rows">
-        <div className="schedtip__row">
-          <dt>When</dt>
-          <dd>
-            {dayLine}
-            <span className="schedtip__sub">
-              {fmtRange(meeting.start, meeting.end)} · {fmtDuration(durationMin)}
-            </span>
-          </dd>
-        </div>
-        <div className="schedtip__row">
-          <dt>Where</dt>
-          <dd>{meeting.location || 'No room listed'}</dd>
-        </div>
-        {series ? (
-          <>
-            <div className="schedtip__row">
-              <dt>Meets</dt>
-              <dd>
-                {series.days.map((d) => DAY_LABEL[d]).join(' · ')}
-                <span className="schedtip__sub">
-                  {fmtDay(series.first)} — {fmtDay(series.last)}
-                </span>
-              </dd>
-            </div>
-            <div className="schedtip__row">
-              <dt>Session</dt>
-              <dd>
-                {meeting.seriesIndex} of {meeting.seriesCount}
-                <span className="schedtip__sub">
-                  {meeting.seriesCount - meeting.seriesIndex} left after this
-                </span>
-              </dd>
-            </div>
-          </>
-        ) : null}
-      </dl>
-    </div>,
-    document.body
-  )
-}
-
-export default function Calendar({ now, projects, onSelectCase }) {
-  const nowTs = Number.isFinite(now) ? now : Date.now()
-  const stored = useStoredTimetable()
-  const loadingTimetable = stored === undefined
-  const icsText = stored || (loadingTimetable ? '' : bundledIcs)
-  const usingSample = !loadingTimetable && !stored && Object.keys(overrides).length === 0
-
-  // Parsed once per timetable, not per render: expanding every RRULE is the costly part.
-  const { calendarName, series, meetings } = useMemo(() => parseCalendar(icsText), [icsText])
-
-  /* The export names itself "Class Calendar - Fall 2026", which next to the
-     section label just stutters. Keep the part that says something. */
-  const termLabel = useMemo(
-    () => (calendarName || '').replace(/^\s*class\s*calendar\s*[-–—:]?\s*/i, '').trim(),
-    [calendarName]
-  )
-
-  /* Every dated entry from a case that shares a course's name, bucketed by the
-     day it falls on. Only those cases: this is the class calendar, and a
-     personal case's deadlines on it would be noise rather than context. */
-  const work = useMemo(() => {
-    const courses = new Set(series.map((x) => norm(x.summary)))
-    const map = new Map()
-    for (const project of projects || []) {
-      const course = norm(project.name)
-      if (!courses.has(course)) continue
-      for (const task of project.tasks || []) {
-        if (!task.dueDate) continue
-        const key = dayKeyOf(new Date(task.dueDate))
-        let slot = map.get(key)
-        if (!slot) { slot = { onClass: new Map(), due: [] }; map.set(key, slot) }
-        const kind = kindOf(task.title)
-        const item = {
-          id: task.id,
-          title: task.title,
-          kind,
-          done: !!task.completed,
-          priority: task.priority || 'normal',
-          course: project.name,
-          due: new Date(task.dueDate),
-        }
-        if (ON_CLASS.has(kind)) {
-          const list = slot.onClass.get(course)
-          if (list) list.push(item)
-          else slot.onClass.set(course, [item])
-        } else {
-          slot.due.push(item)
-        }
+  /* ---- the entries, with what this screen has changed laid over them ---- */
+  const [overrides, setOverrides] = useState({});
+  useEffect(() => {
+    setOverrides((o) => {
+      const ids = Object.keys(o);
+      if (!ids.length) return o;
+      const live = new Map();
+      for (const p of projects || []) for (const t of p.tasks || []) { live.set(String(t.id), t); for (const s of t.subtasks || []) live.set(String(s.id), s); }
+      let changed = false; const next = { ...o };
+      for (const id of ids) {
+        const t = live.get(id); const v = o[id];
+        const agrees = !t || Object.entries(v).every(([k, val]) => (k === 'completed' ? !!t.completed === val : new Date(t[k] ?? 0).getTime() === new Date(val ?? 0).getTime()));
+        if (agrees) { delete next[id]; changed = true; }
       }
-    }
-    return map
-  }, [projects, series])
+      return changed ? next : o;
+    });
+  }, [projects]);
 
-  /* Every dated entry in the archive, bucketed by the day it falls on — the
-     month grid's whole source. Deliberately not the `work` map above: that one
-     is limited to cases named after a course and splits by whether the thing
-     happens AT a class, which is the timetable's question and not this one.
-     Subtasks carry their own dates, so they are entries here too. */
-  const dated = useMemo(() => {
-    const map = new Map()
-    const put = (task, project) => {
-      if (!task.dueDate) return
-      const due = new Date(task.dueDate)
-      if (Number.isNaN(due.getTime())) return
-      const item = {
+  const items = useMemo(() => {
+    const list = projects || [];
+    const byId = new Map(list.map((p) => [p.id, p]));
+    const rootOf = (p) => { let at = p; for (let i = 0; i < 8 && at && at.parentId && byId.has(at.parentId); i += 1) at = byId.get(at.parentId); return at || p; };
+    const out = [];
+    const put = (task, project, parent) => {
+      const o = overrides[String(task.id)] || {};
+      const raw = o.dueDate !== undefined ? o.dueDate : task.dueDate;
+      if (!raw) return;
+      const due = new Date(raw);
+      if (Number.isNaN(due.getTime())) return;
+      const root = rootOf(project);
+      out.push({
         id: task.id,
-        title: task.title,
-        kind: kindOf(task.title),
-        done: !!task.completed,
+        title: String(task.title || '').trim() || 'Untitled',
+        done: o.completed !== undefined ? o.completed : !!task.completed,
         priority: task.priority || 'normal',
-        course: project.name,
-        projectId: project.id,
         due,
-      }
-      const key = dayKeyOf(due)
-      const list = map.get(key)
-      if (list) list.push(item)
-      else map.set(key, [item])
+        projectId: project.id,
+        rootId: root.id,
+        course: project.name,
+        caseName: root.name,
+        color: caseColor(root.id),
+        kind: kindOf(task.title || ''),
+        parent: parent ? parent.title : null,
+      });
+    };
+    for (const p of list) for (const t of p.tasks || []) { put(t, p, null); for (const s of t.subtasks || []) put(s, p, t); }
+    const rank = (x) => (x.done ? 2 : x.priority === 'high' ? 0 : 1);
+    out.sort((a, b) => rank(a) - rank(b) || a.due - b.due || a.title.localeCompare(b.title));
+    return out;
+  }, [projects, overrides]);
+
+  const byDay = useMemo(() => {
+    const m = new Map();
+    for (const it of items) { const k = dayKey(it.due); const l = m.get(k); if (l) l.push(it); else m.set(k, [it]); }
+    return m;
+  }, [items]);
+
+  /* ---- saving ---- */
+  const [toast, setToast] = useState(null);
+  const say = useCallback((t) => { setToast(t); clearTimeout(say.t); say.t = setTimeout(() => setToast(null), t.error ? 7000 : 6000); }, []);
+  const failed = useCallback((err) => say({ text: `COULD NOT SAVE · ${String(err?.message || err).slice(0, 80)}`, error: true }), [say]);
+  const saved = useCallback(() => onMutate?.({ quiet: true }), [onMutate]);
+  const patch = useCallback((id, p) => setOverrides((o) => ({ ...o, [String(id)]: { ...o[String(id)], ...p } })), []);
+
+  const moveTo = useCallback((it, day) => {
+    const was = it.due.getTime();
+    const next = startOfDay(day).getTime() + (was - startOfDay(was).getTime());
+    if (next === was) return;
+    const iso = new Date(next).toISOString();
+    const back = new Date(was).toISOString();
+    patch(it.id, { dueDate: iso });
+    buzz(10);
+    updateTask(it.id, { dueDate: iso }).then(saved).catch((err) => { patch(it.id, { dueDate: back }); failed(err); });
+    say({ text: `${short(it.title, 28)} → ${SHORT(day)}`, undo: () => { patch(it.id, { dueDate: back }); updateTask(it.id, { dueDate: back }).then(saved).catch(failed); } });
+  }, [failed, patch, saved, say]);
+
+  const toggleDone = useCallback((it) => {
+    const done = !it.done;
+    patch(it.id, { completed: done });
+    buzz(done ? 10 : 6);
+    updateTask(it.id, { completed: done }).then(saved).catch((err) => { patch(it.id, { completed: !done }); failed(err); });
+  }, [failed, patch, saved]);
+
+  /* ---- what is showing ---- */
+  const [mode, setMode] = useState(() => (readStr(MODE_KEY, 'month') === 'week' ? 'week' : 'month'));
+  useEffect(() => { writeStr(MODE_KEY, mode); }, [mode]);
+  const [monthTs, setMonthTs] = useState(() => new Date(new Date(nowTs).getFullYear(), new Date(nowTs).getMonth(), 1).getTime());
+  const [weekTs, setWeekTs] = useState(() => weekStartOf(nowTs).getTime());
+  const [sel, setSel] = useState(() => today.getTime());
+  const [slide, setSlide] = useState({ dir: 0, n: 0 });
+  const [hot, setHot] = useState(null);     // week: the class picked
+  const [focusId, setFocusId] = useState(null);
+
+  const shift = useCallback((n) => {
+    buzz(6);
+    setSlide((s) => ({ dir: n, n: s.n + 1 }));
+    setHot(null);
+    if (mode === 'month') {
+      setMonthTs((ts) => {
+        const d = new Date(ts); const next = new Date(d.getFullYear(), d.getMonth() + n, 1);
+        setSel(next.getFullYear() === today.getFullYear() && next.getMonth() === today.getMonth() ? today.getTime() : next.getTime());
+        return next.getTime();
+      });
+    } else {
+      setWeekTs((ts) => addDays(ts, n * 7).getTime());
+      setSel((s) => addDays(s, n * 7).getTime());
     }
-    for (const project of projects || []) {
-      for (const task of project.tasks || []) {
-        put(task, project)
-        for (const sub of task.subtasks || []) put(sub, project)
-      }
-    }
-    /* Still-open first and, among those, high priority first: a day with more
-       entries than the cell can draw should spend its rows on the ones that are
-       still owed, and on the ones that matter most among them. */
-    const rank = (x) => (x.done ? 2 : x.priority === 'high' ? 0 : 1)
-    for (const list of map.values()) {
-      list.sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title))
-    }
-    return map
-  }, [projects])
+  }, [mode, today]);
 
-  const datedCount = useMemo(() => {
-    let n = 0
-    for (const list of dated.values()) n += list.length
-    return n
-  }, [dated])
+  const toToday = useCallback(() => {
+    setSlide((s) => ({ dir: 0, n: s.n + 1 }));
+    setMonthTs(new Date(today.getFullYear(), today.getMonth(), 1).getTime());
+    setWeekTs(weekStartOf(nowTs).getTime());
+    setSel(today.getTime());
+  }, [nowTs, today]);
 
-  /* An entry opens the case it belongs to — and for one filed under a sub-case,
-     the case at the top of that chain, because the case bar lists roots and
-     handing it a sub-case id would land on whichever case happened to be
-     first. The depth guard is for a parent chain that somehow points at
-     itself; a cycle here would hang the screen rather than mis-route a click. */
-  const rootOf = useMemo(() => {
-    const byId = new Map((projects || []).map((x) => [x.id, x]))
-    const map = new Map()
-    for (const project of projects || []) {
-      let at = project
-      for (let i = 0; i < 8 && at && at.parentId; i += 1) at = byId.get(at.parentId) || at
-      map.set(project.id, at ? at.id : project.id)
-    }
-    return map
-  }, [projects])
+  const pickMode = useCallback((m) => {
+    setMode(m); setHot(null);
+    const s = new Date(sel);
+    if (m === 'week') setWeekTs(weekStartOf(s).getTime());
+    else setMonthTs(new Date(s.getFullYear(), s.getMonth(), 1).getTime());
+  }, [sel]);
 
-  const openEntry = useCallback(
-    (item) => {
-      if (!onSelectCase) return
-      onSelectCase(rootOf.get(item.projectId) || item.projectId)
-    },
-    [onSelectCase, rootOf]
-  )
-
-  /* Which of the two calendars is showing. Entries is the default: it is the
-     one that answers "what is due", and the timetable repeats itself every week
-     anyway, so it is the thing you look up rather than the thing you check. */
-  const [mode, setMode] = useState('entries')
-
-  const [monthTs, setMonthTs] = useState(() => startOfMonth(nowTs).getTime())
-
-  const shiftMonth = useCallback((n) => {
-    setMonthTs((ts) => {
-      const d = new Date(ts)
-      return new Date(d.getFullYear(), d.getMonth() + n, 1).getTime()
-    })
-  }, [])
-
-  const jumpMonthToToday = useCallback(() => {
-    setMonthTs(startOfMonth(nowTs).getTime())
-  }, [nowTs])
-
+  /* ---- the month ---- */
   const month = useMemo(() => {
-    const first = new Date(monthTs)
-    const y = first.getFullYear()
-    const m = first.getMonth()
-    /* Monday-first, to match the timetable and the rest of the app's week. */
-    const lead = (first.getDay() + 6) % 7
-    const start = addDays(first, -lead)
-    const length = new Date(y, m + 1, 0).getDate()
-    /* Only as many weeks as this month actually needs: a February that starts
-       on a Monday is four rows, and padding it to six would leave a band of
-       empty cells implying days that are not there. */
-    const weeks = Math.ceil((lead + length) / 7)
-    const today = new Date(nowTs)
-
-    const cells = []
-    let count = 0
+    const first = new Date(monthTs);
+    const y = first.getFullYear(), m = first.getMonth();
+    const lead = (first.getDay() + 6) % 7;
+    const start = addDays(first, -lead);
+    const length = new Date(y, m + 1, 0).getDate();
+    const weeks = Math.ceil((lead + length) / 7);
+    const cells = [];
     for (let i = 0; i < weeks * 7; i += 1) {
-      const date = addDays(start, i)
-      const items = dated.get(dayKeyOf(date)) || []
-      const out = date.getMonth() !== m
-      if (!out) count += items.length
-      cells.push({ date, out, items, today: sameDay(date, today) })
+      const date = addDays(start, i);
+      cells.push({ date, i, out: date.getMonth() !== m, items: byDay.get(dayKey(date)) || [], today: sameDay(date, today) });
     }
+    return { first, start, weeks, length, cells };
+  }, [monthTs, byDay, today]);
 
-    return {
-      cells,
-      count,
-      label: first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }),
-      isNow: y === today.getFullYear() && m === today.getMonth(),
-    }
-  }, [monthTs, dated, nowTs])
-
+  /* ---- the class week ---- */
   const term = useMemo(() => {
-    if (!meetings.length) return null
-    const first = meetings[0].start
-    const last = meetings[meetings.length - 1].end
-
-    // The grid's vertical extent, rounded out to whole hours so the axis reads
-    // in round numbers rather than starting at 9:30.
-    let lo = Infinity
-    let hi = -Infinity
-    const days = new Set()
-    for (const m of meetings) {
-      lo = Math.min(lo, minutesOf(m.start))
-      hi = Math.max(hi, minutesOf(m.end))
-      days.add(m.start.getDay())
-    }
-    const fromMin = Math.floor(lo / 60) * 60
-    const toMin = Math.ceil(hi / 60) * 60
-
+    if (!meetings.length) return null;
+    let lo = Infinity, hi = -Infinity; const days = new Set();
+    for (const m of meetings) { lo = Math.min(lo, minutesOf(m.start)); hi = Math.max(hi, minutesOf(m.end)); days.add(m.start.getDay()); }
+    const fromMin = Math.floor(lo / 60) * 60, toMin = Math.ceil(hi / 60) * 60;
+    const first = meetings[0].start, last = meetings[meetings.length - 1].end;
     return {
-      first,
-      last,
-      fromMin,
-      toMin,
-      span: Math.max(60, toMin - fromMin),
+      first, last, fromMin, toMin, span: Math.max(60, toMin - fromMin),
       hours: Array.from({ length: Math.round((toMin - fromMin) / 60) + 1 }, (_, i) => fromMin + i * 60),
       cols: WEEK_ORDER.filter((d) => days.has(d)),
       weeks: Math.max(1, Math.round((weekStartOf(last) - weekStartOf(first)) / 604800000) + 1),
-    }
-  }, [meetings])
+    };
+  }, [meetings]);
 
-  /* The week on screen. Opens on the current week, but pinned inside the term so
-     a glance in the summer lands on the first week of class rather than an empty
-     grid with no clue where the term actually is. */
-  const [weekTs, setWeekTs] = useState(() => {
-    if (!meetings.length) return weekStartOf(Date.now()).getTime()
-    const here = weekStartOf(nowTs).getTime()
-    const lo = weekStartOf(meetings[0].start).getTime()
-    const hi = weekStartOf(meetings[meetings.length - 1].start).getTime()
-    return Math.min(Math.max(here, lo), hi)
-  })
-
-  const shiftWeek = useCallback((n) => {
-    setWeekTs((ts) => addDays(ts, n * 7).getTime())
-  }, [])
-
-  const jumpToToday = useCallback(() => {
-    setWeekTs(weekStartOf(nowTs).getTime())
-  }, [nowTs])
+  const courses = useMemo(() => new Set(series.map((x) => norm(x.summary))), [series]);
 
   const week = useMemo(() => {
-    const start = startOfDay(weekTs)
-    const end = addDays(start, 7)
-    const inWeek = meetings.filter((m) => m.start >= start && m.start < end)
-    const cols = (term ? term.cols : WEEK_ORDER.slice(0, 5)).map((dow) => {
-      const date = addDays(start, (dow + 6) % 7)
-      const dayList = inWeek.filter((m) => sameDay(m.start, date))
-      const packed = packDay(dayList)
-
-      /* Hang each course's in-class work on its block. packDay clones, so
-         writing onto these does not touch the parsed calendar. A course that
-         meets twice in a day gets it on the first block only — claimed is what
-         stops the same quiz appearing at 9am and again at 2pm. */
-      const slot = work.get(dayKeyOf(date))
-      const claimed = new Set()
-      if (slot) {
-        for (const m of packed) {
-          const course = norm(m.summary)
-          if (claimed.has(course)) continue
-          const marks = slot.onClass.get(course)
-          if (marks) { m.marks = marks; claimed.add(course) }
-        }
+    const start = startOfDay(weekTs);
+    const end = addDays(start, 7);
+    const inWeek = meetings.filter((m) => m.start >= start && m.start < end);
+    const dows = term ? term.cols : WEEK_ORDER.slice(0, 5);
+    const cols = dows.map((dow) => {
+      const date = addDays(start, (dow + 6) % 7);
+      const packed = packDay(inWeek.filter((m) => sameDay(m.start, date)));
+      const due = byDay.get(dayKey(date)) || [];
+      const claimed = new Set();
+      for (const m of packed) {
+        const c = norm(m.summary);
+        if (claimed.has(c)) continue;
+        const marks = due.filter((it) => ON_CLASS.has(it.kind) && norm(it.course) === c);
+        if (marks.length) { m.marks = marks; claimed.add(c); }
       }
+      return { dow, date, today: sameDay(date, today), meetings: packed, due };
+    });
+    return { start, end, cols, count: inWeek.length, minutes: inWeek.reduce((a, m) => a + (m.end - m.start) / 60000, 0) };
+  }, [weekTs, meetings, term, byDay, today]);
 
-      /* An exam on a day its course does not meet — the final sits outside the
-         term entirely — has no block to ride. It falls through to the strip
-         rather than being silently dropped. */
-      const stranded = []
-      if (slot) {
-        for (const [course, list] of slot.onClass) {
-          if (!claimed.has(course)) stranded.push(...list)
-        }
-      }
+  const live = useMemo(() => meetings.find((m) => m.start.getTime() <= nowTs && m.end.getTime() > nowTs) || null, [meetings, nowTs]);
+  const next = useMemo(() => meetings.find((m) => m.start.getTime() > nowTs) || null, [meetings, nowTs]);
+  const doneMeetings = useMemo(() => meetings.filter((m) => m.end.getTime() <= nowTs).length, [meetings, nowTs]);
 
-      return {
-        dow,
-        date,
-        today: sameDay(date, new Date(nowTs)),
-        // A weekday inside the term with nothing on it is a holiday, and the
-        // grid should say so — otherwise the EXDATEs just look like a gap.
-        off: dayList.length === 0 && term && date >= startOfDay(term.first) && date <= term.last,
-        meetings: packed,
-        due: slot ? [...slot.due, ...stranded] : stranded,
-      }
-    })
-    /* Reserved on every column or none. The strip is a flex row above the lane,
-       so giving it to only the days that have something due would start those
-       lanes lower than the rest and put every hour out of line with the axis. */
-    const hasDue = cols.some((c) => c.due.length > 0)
-    return { start, end, cols, count: inWeek.length, hasDue }
-  }, [weekTs, meetings, term, nowTs, work])
+  /* ---- geometry ---- */
+  const cw = FW / 7;
+  const rh = (FH - MONTH_HEAD) / month.weeks;
+  const wcols = week.cols.length || 1;
+  const wcw = (FW - WEEK_AXIS) / wcols;
+  const laneH = FH - WEEK_HEAD - 10;
+  const yOfMin = (min) => WEEK_HEAD + ((min - (term?.fromMin ?? 0)) / (term?.span || 60)) * laneH;
 
-  /* Which block the pointer (or keyboard focus) is on. Held as the meeting plus
-     the rect it was measured from, so the readout does not have to re-query the
-     DOM and cannot disagree with what is under the cursor. */
-  const [hot, setHot] = useState(null)
-
-  const showTip = useCallback((meeting, el) => {
-    if (!el) return
-    const r = el.getBoundingClientRect()
-    setHot({ meeting, anchor: { top: r.top, left: r.left, right: r.right, height: r.height } })
-  }, [])
-
-  /* A chip. `meeting` comes along when the chip is sitting on a block, purely
-     so the block stays lit while the pointer is on one of its chips — without
-     it the class would go cold the moment you reached for its quiz. */
-  const showWork = useCallback((item, el, meeting) => {
-    if (!el) return
-    const r = el.getBoundingClientRect()
-    setHot({ work: item, meeting, anchor: { top: r.top, left: r.left, right: r.right, height: r.height } })
-  }, [])
-
-  const hideTip = useCallback(() => setHot(null), [])
-
-  /* A fixed-position tip would drift away from its block on scroll, and the
-     pointer may well have left the block by then anyway. Cheaper to dismiss. */
-  useEffect(() => {
-    if (!hot) return undefined
-    window.addEventListener('scroll', hideTip, { passive: true, capture: true })
-    window.addEventListener('resize', hideTip, { passive: true })
-    return () => {
-      window.removeEventListener('scroll', hideTip, { capture: true })
-      window.removeEventListener('resize', hideTip)
+  const paths = useMemo(() => {
+    if (mode === 'month') {
+      const xs = Array.from({ length: 6 }, (_, i) => (i + 1) * cw);
+      const ys = Array.from({ length: month.weeks - 1 }, (_, i) => MONTH_HEAD + (i + 1) * rh);
+      return framePath(FW, FH, xs, [MONTH_HEAD, ...ys]);
     }
-  }, [hot, hideTip])
+    const xs = Array.from({ length: wcols }, (_, i) => WEEK_AXIS + i * wcw).slice(1);
+    const ys = term ? term.hours.map((h) => yOfMin(h)) : [];
+    return framePath(FW, FH, [WEEK_AXIS, ...xs], ys, WEEK_HEAD);
+  }, [mode, FW, FH, cw, rh, month.weeks, wcols, wcw, term]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const seriesById = useMemo(() => new Map(series.map((x) => [x.id, x])), [series])
+  /* Which day a point on the screen is over, in either mode. */
+  const dayAt = useCallback((x, y) => {
+    const fx = x - F.x0, fy = y - F.y0;
+    if (fx < 0 || fx > FW || fy < 0 || fy > FH) return null;
+    if (mode === 'month') {
+      if (fy < MONTH_HEAD) return null;
+      const c = Math.min(6, Math.floor(fx / cw)), r = Math.min(month.weeks - 1, Math.floor((fy - MONTH_HEAD) / rh));
+      return month.cells[r * 7 + c]?.date ?? null;
+    }
+    if (fx < WEEK_AXIS) return null;
+    return week.cols[Math.min(wcols - 1, Math.floor((fx - WEEK_AXIS) / wcw))]?.date ?? null;
+  }, [F.x0, F.y0, FW, FH, mode, cw, rh, month, week, wcols, wcw]);
 
-  const today = useMemo(
-    () => meetings.filter((m) => sameDay(m.start, new Date(nowTs))),
-    [meetings, nowTs]
-  )
+  /* ---- gestures ---- */
+  const G = useRef(null);
+  const S = useRef({});
+  S.current = { dayAt, items, size, mode };
+  const [drag, setDrag] = useState(null);   // { it, x, y, over }
+  const [swipe, setSwipe] = useState(0);
+  const [views, setViews] = useState(null);
+  const justDragged = useRef(0);
 
-  const live = useMemo(
-    () => meetings.find((m) => m.start.getTime() <= nowTs && m.end.getTime() > nowTs) || null,
-    [meetings, nowTs]
-  )
+  const onPointerDown = (ev) => {
+    if (views?.menu) { if (!ev.target.closest('.cd-views')) setViews(null); return; }
+    if (G.current || ev.button > 0) return;
+    if (ev.target.closest('input, textarea, a, .cd-ui')) return;
+    const chip = ev.target.closest('[data-chip]');
+    G.current = { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY, chip: chip ? chip.dataset.chip : null, axis: null, el: ev.currentTarget };
+  };
+  const onPointerMove = (ev) => {
+    const g = G.current;
+    if (!g || g.id !== ev.pointerId) return;
+    g.x = ev.clientX; g.y = ev.clientY;
+    const dx = g.x - g.x0, dy = g.y - g.y0;
+    if (!g.axis) {
+      if (Math.hypot(dx, dy) < MOVE_PX) return;
+      const inFrame = g.x0 > F.x0 && g.x0 < F.x1 && g.y0 > F.y0 && g.y0 < F.y1;
+      if (g.chip) {
+        const it = S.current.items.find((x) => String(x.id) === g.chip);
+        if (!it) { g.axis = 'none'; return; }
+        g.axis = 'drag'; g.it = it;
+      } else if (dy > 0 && dy > Math.abs(dx) * 1.2) {
+        g.axis = 'views';
+        g.vr = screenRuler(g.x0, g.y0, size.w, size.h, SCREENS.length);
+        setViews(g.vr);
+        buzz(4);
+      } else if (inFrame && Math.abs(dx) > Math.abs(dy)) {
+        g.axis = 'swipe';
+      } else { g.axis = 'none'; return; }
+      try { g.el.setPointerCapture(ev.pointerId); } catch { /* gone */ }
+    }
+    if (g.axis === 'drag') {
+      const over = S.current.dayAt(g.x, g.y);
+      setDrag((d) => {
+        if (d && d.over && over && sameDay(d.over, over)) return { ...d, x: g.x, y: g.y };
+        if (over) buzz(3);
+        return { it: g.it, x: g.x, y: g.y, over };
+      });
+    } else if (g.axis === 'views') {
+      const pick = screenAt(g.vr, g.y, SCREENS.length);
+      setViews((v) => { if (v && v.pick !== pick && pick >= 0) buzz(4); return v ? { ...v, pick } : v; });
+    } else if (g.axis === 'swipe') {
+      setSwipe(dx);
+    }
+  };
+  const endGesture = (ev, cancelled = false) => {
+    const g = G.current;
+    if (!g || g.id !== ev.pointerId) return;
+    G.current = null;
+    const dx = g.x - g.x0;
+    if (g.axis === 'drag') {
+      justDragged.current = Date.now();
+      const over = cancelled ? null : S.current.dayAt(g.x, g.y);
+      setDrag(null);
+      if (over && !sameDay(over, g.it.due)) { moveTo(g.it, over); setSel(startOfDay(over).getTime()); }
+      return;
+    }
+    if (g.axis === 'views') {
+      const pick = cancelled ? -1 : screenAt(g.vr, g.y, SCREENS.length);
+      setViews(null);
+      if (pick >= 0) onGo?.(SCREENS[pick].id);
+      return;
+    }
+    if (g.axis === 'swipe') {
+      setSwipe(0);
+      if (!cancelled && Math.abs(dx) > SWIPE_PX) shift(dx < 0 ? 1 : -1);
+      return;
+    }
+    if (cancelled || g.axis || g.chip) return;
+    // A tap on the grid: that day.
+    if (ev.target.closest('[data-meeting]')) return;
+    const day = S.current.dayAt(g.x, g.y);
+    if (day) { setSel(startOfDay(day).getTime()); setFocusId(null); buzz(4); }
+  };
 
-  const next = useMemo(
-    () => meetings.find((m) => m.start.getTime() > nowTs) || null,
-    [meetings, nowTs]
-  )
+  /* A wheel or a trackpad turns the page: one month (or week) per notch. */
+  const wheel = useRef({ acc: 0, lock: 0 });
+  const onWheel = (ev) => {
+    if (views || drag) return;
+    if (ev.target.closest('.cal-scroll')) return;
+    const w = wheel.current, t = Date.now();
+    if (t < w.lock) return;
+    w.acc += Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
+    if (Math.abs(w.acc) > 80) { shift(w.acc > 0 ? 1 : -1); w.acc = 0; w.lock = t + 420; }
+  };
 
-  const done = useMemo(
-    () => meetings.filter((m) => m.end.getTime() <= nowTs).length,
-    [meetings, nowTs]
-  )
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.target.closest?.('input, textarea')) return;
+      if (e.key === 'Escape') { if (views) setViews(null); else setHot(null); return; }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'ArrowLeft') shift(-1);
+      else if (e.key === 'ArrowRight') shift(1);
+      else if (e.key === 't' || e.key === 'T') toToday();
+      else if (e.key === 'm' || e.key === 'M') pickMode('month');
+      else if (e.key === 'w' || e.key === 'W') pickMode('week');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [views, shift, toToday, pickMode]);
 
-  /* Built once and used by both returns below. The switch has to be reachable
-     even when the timetable has nothing in it — a calendar file that holds no
-     events is no reason to withhold the entries. */
-  const head = (
-    <div className="viewhead">
-      <div className="viewhead__left">
-        <span className="section-label">Calendar</span>
-        <SegmentIsland
-          items={[
-            { value: 'entries', label: 'Entries' },
-            { value: 'classes', label: 'Classes' },
-          ]}
-          value={mode}
-          onChange={setMode}
-          label="Which calendar"
-        />
-        {mode === 'classes' ? (
-          <span className="micro dim">{termLabel || calendarName || 'Schedule'}</span>
-        ) : null}
-        {mode === 'classes' && usingSample ? (
-          <span className="micro dim" title="Upload your own in Settings → Timetable">
-            sample data
-          </span>
-        ) : null}
-      </div>
-      <div className="viewhead__right">
-        {mode === 'entries' ? (
-          <span className="micro muted">
-            {datedCount} dated {datedCount === 1 ? 'entry' : 'entries'}
-          </span>
-        ) : (
-          <>
-            <span className="micro muted">{series.length} courses</span>
-            <span className="micro dim">·</span>
-            <span className="micro muted">{meetings.length} meetings</span>
-          </>
-        )}
-      </div>
-    </div>
-  )
+  /* ---- the chosen day ---- */
+  const selDate = new Date(sel);
+  const selItems = byDay.get(dayKey(selDate)) || [];
+  const selClasses = useMemo(() => meetings.filter((m) => sameDay(m.start, selDate)), [meetings, sel]); // eslint-disable-line react-hooks/exhaustive-deps
+  const selOpen = selItems.filter((x) => !x.done).length;
+  const selLate = selItems.filter((x) => !x.done && startOfDay(x.due) < today).length;
+  const rel = Math.round((startOfDay(sel) - today) / 86400000);
+  const relText = rel === 0 ? 'TODAY' : rel === 1 ? 'TOMORROW' : rel === -1 ? 'YESTERDAY' : rel > 0 ? `IN ${rel} DAYS` : `${-rel} DAYS AGO`;
 
-  /* The month card, which both returns place — on its own when there is no
-     timetable to sit beside, and in the nine columns next to the class cards
-     when there is. */
-  const monthCard = (klass) => (
-    <Card className={klass} aria-label="Entries by month">
-      <CardHead
-        className="card__head"
-        title={month.label}
-        subtitle={
-          month.count
-            ? `${month.count} ${month.count === 1 ? 'entry' : 'entries'} due`
-            : 'Nothing due this month'
-        }
-        right={
-          <span className="row" style={{ gap: '6px' }}>
-            <Pill className="pill--micro" onClick={() => shiftMonth(-1)} aria-label="Previous month">
-              <ChevronLeft size={13} strokeWidth={1.5} aria-hidden="true" />
-            </Pill>
-            <Pill className="pill--micro" onClick={jumpMonthToToday} disabled={month.isNow}>
-              <span className="pill__label">Today</span>
-            </Pill>
-            <Pill className="pill--micro" onClick={() => shiftMonth(1)} aria-label="Next month">
-              <ChevronRight size={13} strokeWidth={1.5} aria-hidden="true" />
-            </Pill>
-          </span>
-        }
-      />
-      <div className="card__body">
-        {datedCount === 0 ? (
-          <EmptyState
-            lead="Nothing has a date on it."
-            hint="Give an entry a due date and it turns up here."
-          />
-        ) : (
-          <MonthGrid
-            month={month}
-            nowTs={nowTs}
-            hot={hot}
-            onEnter={showWork}
-            onLeave={hideTip}
-            onOpen={openEntry}
-          />
-        )}
-      </div>
-    </Card>
-  )
+  /* ---- the month in numbers ---- */
+  const stats = useMemo(() => {
+    const inMonth = month.cells.filter((c) => !c.out);
+    let due = 0, late = 0, done = 0, clear = 0, peak = 0, peakDay = null;
+    const perDay = inMonth.map((c) => {
+      const open = c.items.filter((x) => !x.done).length;
+      due += open; done += c.items.length - open;
+      late += c.items.filter((x) => !x.done && startOfDay(x.due) < today).length;
+      if (!c.items.length && c.date >= today) clear += 1;
+      if (open > peak) { peak = open; peakDay = c.date; }
+      return { date: c.date, open, done: c.items.length - open };
+    });
+    const wk0 = today, wk1 = addDays(today, 7);
+    const week7 = items.filter((x) => !x.done && x.due >= wk0 && x.due < wk1).length;
+    const cases = new Map();
+    for (const c of inMonth) for (const x of c.items) {
+      if (x.done) continue;
+      const e = cases.get(x.rootId) || { id: x.rootId, name: x.caseName, color: x.color, n: 0 };
+      e.n += 1; cases.set(x.rootId, e);
+    }
+    return { due, late, done, clear, peak, peakDay, perDay, week7, cases: [...cases.values()].sort((a, b) => b.n - a.n) };
+  }, [month, items, today]);
 
-  if (!term) {
-    return (
-      <>
-        {head}
-        <div className="bento">
-          {mode === 'entries' ? (
-            monthCard('span-12')
-          ) : loadingTimetable ? null : (
-            <Card className="span-12">
-              <CardHead className="card__head" title="No schedule" subtitle="The calendar file holds no events" />
-              <div className="card__body">
-                <EmptyState
-                  lead="Nothing to show."
-                  hint="Upload your registrar's .ics in Settings → Timetable."
-                />
-              </div>
-            </Card>
-          )}
-        </div>
-        {hot && hot.work ? <WorkTip item={hot.work} anchor={hot.anchor} nowTs={nowTs} /> : null}
-      </>
-    )
-  }
+  /* ---- render ---- */
+  const slideClass = slide.dir > 0 ? ' is-from-right' : slide.dir < 0 ? ' is-from-left' : ' is-fade';
+  const gridStyle = swipe ? { transform: `translateX(${swipe * 0.35}px)`, opacity: Math.max(0.3, 1 - Math.abs(swipe) / 500), transition: 'none' } : undefined;
+  const nowWeekNo = term ? Math.round((weekStartOf(nowTs) - weekStartOf(term.first)) / 604800000) + 1 : 0;
+  const weekNo = term ? Math.round((week.start - weekStartOf(term.first)) / 604800000) + 1 : 0;
+  const head = mode === 'month'
+    ? MONTH_UP(month.first)
+    : `${term && weekNo >= 1 && weekNo <= term.weeks ? `WEEK ${weekNo} · ` : ''}${fmtDay(week.start).toUpperCase()} – ${fmtDay(addDays(week.start, 6)).toUpperCase()}`;
+  const isNow = mode === 'month' ? sameDay(startOfMonthD(nowTs), month.first) : sameDay(weekStartOf(nowTs), week.start);
 
-  /* Two different weeks, and they must not be confused. `weekNo` is whatever the
-     grid is showing; `nowWeekNo` is the real one. The Term card sits beside Next
-     class and Today, so it reports the real one — otherwise paging the grid
-     forward would quietly rewrite where you are in the term. */
-  const weekNo = Math.round((week.start - weekStartOf(term.first)) / 604800000) + 1
-  const inTerm = weekNo >= 1 && weekNo <= term.weeks
-  const nowWeekNo = Math.round((weekStartOf(nowTs) - weekStartOf(term.first)) / 604800000) + 1
-  const nowInTerm = nowWeekNo >= 1 && nowWeekNo <= term.weeks
-  const nowMin = minutesOf(new Date(nowTs))
-  const nowInGrid =
-    week.cols.some((c) => c.today) && nowMin >= term.fromMin && nowMin <= term.toMin
-
-  /* Position within the lane, as a percentage of the day's span. */
-  const topOf = (m) => ((minutesOf(m.start) - term.fromMin) / term.span) * 100
-  const heightOf = (m) => ((minutesOf(m.end) - minutesOf(m.start)) / term.span) * 100
+  const nav = (
+    <span className="cal-nav">
+      <button type="button" className="cd-l cal-arrow" onClick={() => shift(-1)} aria-label={mode === 'month' ? 'Previous month' : 'Previous week'}>‹</button>
+      <button type="button" className={`cd-l cd-toggle${isNow ? ' is-on' : ''}`} onClick={toToday}>TODAY</button>
+      <button type="button" className="cd-l cal-arrow" onClick={() => shift(1)} aria-label={mode === 'month' ? 'Next month' : 'Next week'}>›</button>
+    </span>
+  );
+  const modes = (
+    <span className="cd-toggles">
+      <button type="button" className={`cd-l cd-toggle${mode === 'month' ? ' is-on' : ''}`} onClick={() => pickMode('month')}>MONTH</button>
+      <button type="button" className={`cd-l cd-toggle${mode === 'week' ? ' is-on' : ''}`} onClick={() => pickMode('week')}>CLASSES</button>
+    </span>
+  );
 
   return (
-    <>
-      {head}
+    <div
+      ref={rootRef}
+      className={`cd cal is-${mode}${L.portrait ? ' is-portrait' : ''}${views ? ' is-views' : ''}${drag ? ' is-carrying' : ''}`}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={(e) => endGesture(e)}
+      onPointerCancel={(e) => endGesture(e, true)}
+      onWheel={onWheel}
+    >
+      <Wordmark open={!!views?.menu} onToggle={() => setViews((v) => (v ? null : menuRuler()))} />
+      <ScreenRuler ruler={views} list={SCREENS} onGo={(id) => { setViews(null); onGo?.(id); }} onHover={(k) => setViews((cur) => (cur ? { ...cur, pick: k } : cur))} />
 
-      <div className="bento">
-        {/* ---------------- left column ---------------- */}
-        <div className="span-3 stack">
-          <Card>
-            <CardHead
-              className="card__head"
-              title={live ? 'In class now' : 'Next class'}
-              subtitle={live ? live.summary : next ? next.summary : 'Term complete'}
-            />
-            <div className="card__body">
-              {live || next ? (
-                <>
-                  <Metric
-                    value={fmtTime((live || next).start)}
-                    sub={
-                      live
-                        ? `until ${fmtTime(live.end)}`
-                        : sameDay(next.start, new Date(nowTs))
-                          ? 'today'
-                          : `${DAY_LABEL[next.start.getDay()]} ${fmtDay(next.start)}`
-                    }
-                  />
-                  <span className="micro muted">{(live || next).location}</span>
-                </>
-              ) : (
-                <Metric value="—" sub="no classes left" />
-              )}
-            </div>
-          </Card>
-
-          <Card>
-            <CardHead
-              className="card__head"
-              title="Today"
-              subtitle={new Date(nowTs).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' })}
-              right={<span className="micro dim">{today.length}</span>}
-            />
-            <div className="card__body card__body--tight">
-              {today.length === 0 ? (
-                <EmptyState lead="No classes today." hint="Next one is on the grid." />
-              ) : (
-                today.map((m) => (
-                  <div
-                    key={`${m.seriesId}-${m.start.getTime()}`}
-                    className={cx('agenda', m.end.getTime() <= nowTs && 'agenda--past', m === live && 'agenda--live')}
-                  >
-                    <span className="agenda__time">{fmtTime(m.start)}</span>
-                    <span className="agenda__body">
-                      <span className="agenda__title truncate">{m.summary}</span>
-                      <span className="agenda__meta truncate">{shortRoom(m.location)}</span>
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          </Card>
-
-          <Card>
-            <CardHead className="card__head" title="Term" subtitle={`${fmtDay(term.first)} — ${fmtDay(term.last)}`} />
-            <div className="card__body">
-              <Metric value={`${done}/${meetings.length}`} sub="meetings behind you" />
-              <Meter value={meetings.length ? done / meetings.length : 0} label="Term progress" />
-              <span className="micro muted">
-                {nowInTerm ? `Week ${nowWeekNo} of ${term.weeks}` : `${term.weeks} weeks · not in session`}
-              </span>
-            </div>
-          </Card>
+      {L.portrait ? (
+        <div className="cd-ui cal-top">
+          <span className="cd-l cd-bright">{head}</span>{nav}{modes}
         </div>
+      ) : null}
 
-        {/* ---------------- the calendar itself ---------------- */}
-        {mode === 'entries' ? monthCard('span-9') : (
-        <Card className="span-9" aria-label="Weekly timetable">
-          <CardHead
-            className="card__head"
-            title={`Week of ${fmtDay(week.start)}`}
-            subtitle={inTerm ? `Week ${weekNo} · ${week.count} meetings` : 'Outside the term'}
-            right={
-              <span className="row" style={{ gap: '6px' }}>
-                <Pill className="pill--micro" onClick={() => shiftWeek(-1)} aria-label="Previous week">
-                  <ChevronLeft size={13} strokeWidth={1.5} aria-hidden="true" />
-                </Pill>
-                <Pill className="pill--micro" onClick={jumpToToday}>
-                  <span className="pill__label">Today</span>
-                </Pill>
-                <Pill className="pill--micro" onClick={() => shiftWeek(1)} aria-label="Next week">
-                  <ChevronRight size={13} strokeWidth={1.5} aria-hidden="true" />
-                </Pill>
-              </span>
-            }
-          />
+      {/* ---------------------------- the frame ---------------------------- */}
+      <div className="cal-frame" style={{ left: F.x0, top: F.y0, width: FW, height: FH }}>
+        <svg className="cal-rule" width={FW} height={FH} aria-hidden="true">
+          <path d={paths.edge} className="cal-rule__edge" />
+          <path d={paths.cross} className="cal-rule__cross" />
+          <rect x="0.5" y="0.5" width={FW - 1} height={FH - 1} className="cal-rule__box" />
+        </svg>
 
-          <div className="card__body">
-            <div className="sched" data-due={week.hasDue ? 'on' : 'off'}>
-              <div className="sched__axis">
-                <span className="sched__axishead" aria-hidden="true" />
-                <div className="sched__ticks">
-                  {term.hours.map((min) => (
-                    <span
-                      key={min}
-                      className="sched__tick"
-                      style={{ '--at': `${((min - term.fromMin) / term.span) * 100}%` }}
-                    >
-                      {hourLabel(min)}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div className="sched__cols">
-                {week.cols.map((col) => (
-                  <div key={col.dow} className={cx('sched__col', col.today && 'is-today')}>
-                    <div className="sched__colhead">
-                      <span className="sched__dow">{DAY_LABEL[col.dow]}</span>
-                      <span className="sched__date">{col.date.getDate()}</span>
-                    </div>
-
-                    {/* Rendered on every column once any day in the week has
-                        something due, empty ones included — see week.hasDue.
-                        An empty strip is what keeps the lanes level. */}
-                    {week.hasDue ? (
-                      <div className="sched__due">
-                        {col.due.slice(0, 2).map((d) => (
-                          <span
-                            key={d.id}
-                            className={cx('duetag', `duetag--${d.kind}`, d.done && 'is-done')}
-                            /* Focusable so the readout is reachable without a
-                               pointer, exactly as the class blocks are. */
-                            tabIndex={0}
-                            aria-label={workLabel(d, nowTs)}
-                            onMouseEnter={(e) => showWork(d, e.currentTarget)}
-                            onMouseLeave={hideTip}
-                            onFocus={(e) => showWork(d, e.currentTarget)}
-                            onBlur={hideTip}
-                          >
-                            {chipLabel(d.title)}
-                          </span>
-                        ))}
-                        {/* The strip is one fixed row — it has to be, or the
-                            lanes stop lining up. So rather than let the extras
-                            slide out of a hidden overflow where nothing says
-                            they exist, they are counted. */}
-                        {col.due.length > 2 ? (
-                          <span
-                            className="duetag duetag--more"
-                            title={col.due.slice(2).map((d) => d.title).join(', ')}
-                          >
-                            {`+${col.due.length - 2}`}
-                          </span>
-                        ) : null}
-                      </div>
-                    ) : null}
-
-                    <div className="sched__lane">
-                      {term.hours.map((min) => (
-                        <span
-                          key={min}
-                          className="sched__rule"
-                          style={{ '--at': `${((min - term.fromMin) / term.span) * 100}%` }}
-                          aria-hidden="true"
-                        />
-                      ))}
-
-                      {col.off ? <span className="sched__off">no classes</span> : null}
-
-                      {col.meetings.map((m) => (
-                        <article
-                          key={`${m.seriesId}-${m.start.getTime()}`}
-                          className={cx(
-                            'sched__block',
-                            m.end.getTime() <= nowTs && 'is-past',
-                            live && m.start.getTime() === live.start.getTime() && m.seriesId === live.seriesId && 'is-live',
-                            hot && hot.meeting === m && 'is-hot'
-                          )}
-                          style={{
-                            '--top': `${topOf(m)}%`,
-                            '--h': `${heightOf(m)}%`,
-                            '--lane': m.lane,
-                            '--lanes': m.lanes,
-                          }}
-                          /* Focusable, so the detail is reachable without a
-                             pointer, and labelled with the same content the tip
-                             shows so a screen reader never needs the hover. */
-                          tabIndex={0}
-                          aria-label={blockLabel(m, seriesById.get(m.seriesId), nowTs)}
-                          onMouseEnter={(e) => showTip(m, e.currentTarget)}
-                          onMouseLeave={hideTip}
-                          onFocus={(e) => showTip(m, e.currentTarget)}
-                          onBlur={hideTip}
+        <div key={`${mode}-${slide.n}`} className={`cal-grid${slideClass}`} style={gridStyle}>
+          {mode === 'month' ? (
+            <>
+              {['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'].map((d, i) => (
+                <span key={d} className="cd-l cal-dow" style={{ left: i * cw, width: cw, top: 0, height: MONTH_HEAD }}>{d}</span>
+              ))}
+              {month.cells.map((c) => {
+                const col = c.i % 7, row = Math.floor(c.i / 7);
+                const room = Math.max(0, Math.floor((rh - 30) / 17));
+                const fits = cw >= 66;
+                const show = fits ? c.items.slice(0, c.items.length > room ? Math.max(0, room - 1) : room) : [];
+                const more = c.items.length - show.length;
+                const isSel = sameDay(c.date, selDate);
+                const isOver = drag?.over && sameDay(drag.over, c.date);
+                return (
+                  <div
+                    key={c.i}
+                    className={`cal-cell${c.out ? ' is-out' : ''}${c.today ? ' is-today' : ''}${isSel ? ' is-sel' : ''}${isOver ? ' is-over' : ''}`}
+                    style={{ left: col * cw, top: MONTH_HEAD + row * rh, width: cw, height: rh }}
+                  >
+                    <span className="cal-num">{c.date.getDate() === 1 ? `${c.date.toLocaleDateString(undefined, { month: 'short' }).toUpperCase()} 1` : c.date.getDate()}</span>
+                    {c.today ? <span className="cd-l cal-todaymark">TODAY</span> : null}
+                    <div className="cal-chips">
+                      {show.map((it) => (
+                        <button
+                          key={it.id}
+                          type="button"
+                          data-chip={it.id}
+                          className={`cal-chip${it.done ? ' is-done' : ''}${focusId === it.id ? ' is-focus' : ''}${drag?.it.id === it.id ? ' is-lifted' : ''}`}
+                          onClick={() => { if (Date.now() - justDragged.current < 300) return; setSel(startOfDay(it.due).getTime()); setFocusId(it.id); }}
+                          title={`${it.title} — ${it.caseName}`}
                         >
-                          <span className="sched__title">{m.summary}</span>
-                          <span className="sched__when">{fmtRange(m.start, m.end)}</span>
-                          {/* Above the room deliberately: if the block is ever
-                              too short for everything, the room is what the
-                              block gives up first (see .sched__where). */}
-                          {m.marks ? (
-                            <span className="sched__marks">
-                              {m.marks.map((k) => (
-                                <span
-                                  key={k.id}
-                                  className={cx('duetag', `duetag--${k.kind}`, k.done && 'is-done')}
-                                  tabIndex={0}
-                                  aria-label={workLabel(k, nowTs)}
-                                  onMouseEnter={(e) => showWork(k, e.currentTarget, m)}
-                                  /* Sliding off a chip usually means going back
-                                     onto the class under it, and the block's own
-                                     onMouseEnter will not fire again — it was
-                                     never left. So hand the readout back rather
-                                     than blanking it. */
-                                  onMouseLeave={(e) => {
-                                    const block = e.currentTarget.closest('.sched__block')
-                                    if (block) showTip(m, block)
-                                    else hideTip()
-                                  }}
-                                  onFocus={(e) => showWork(k, e.currentTarget, m)}
-                                  onBlur={hideTip}
-                                >
-                                  {chipLabel(k.title)}
-                                </span>
-                              ))}
-                            </span>
-                          ) : null}
-                          <span className="sched__where truncate">{shortRoom(m.location)}</span>
-                        </article>
+                          <span className="cal-dot" style={{ background: !it.done && startOfDay(it.due) < today ? 'var(--late)' : it.color }} />
+                          <span className="cal-chip__t">{chipLabel(it.title)}</span>
+                        </button>
                       ))}
-
-                      {col.today && nowInGrid ? (
-                        <span
-                          className="sched__now"
-                          style={{ '--at': `${((nowMin - term.fromMin) / term.span) * 100}%` }}
-                          aria-label="Current time"
-                        />
+                      {!fits && c.items.length ? (
+                        <span className="cal-dots">
+                          {c.items.slice(0, 6).map((it) => (
+                            <span key={it.id} data-chip={it.id} className={`cal-dot is-big${it.done ? ' is-done' : ''}`} style={{ background: !it.done && startOfDay(it.due) < today ? 'var(--late)' : it.color }} />
+                          ))}
+                        </span>
                       ) : null}
+                      {fits && more > 0 ? <span className="cd-l cal-more">+{more} MORE</span> : null}
                     </div>
                   </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </Card>
-        )}
-
-        {/* ---------------- the courses ----------------
-            Every meeting pattern in the term, which is furniture for the
-            timetable and has nothing to say about a month of due dates. */}
-        {mode === 'classes' ? (
-        <Card className="span-12">
-          <CardHead
-            className="card__head"
-            title="Courses"
-            subtitle="Every meeting pattern in the term"
-            right={<span className="micro dim">{series.length}</span>}
-          />
-          <div className="card__body card__body--tight">
-            {series.map((s) => (
-              <div key={s.id} className="courserow">
-                <span className="courserow__name truncate">{s.summary}</span>
-                <span className="courserow__days">{s.days.map((d) => DAY_LABEL[d]).join(' · ')}</span>
-                <span className="courserow__time nowrap">
-                  {fmtTime(s.first)}–{fmtTime(new Date(s.first.getTime() + s.durationMin * 60000))}
-                </span>
-                <span className="courserow__where truncate">{s.location}</span>
-                <span className="courserow__count micro dim nowrap">{s.count} meetings</span>
-              </div>
-            ))}
-          </div>
-        </Card>
-        ) : null}
+                );
+              })}
+            </>
+          ) : term ? (
+            <>
+              {term.hours.map((h) => (
+                <span key={h} className="cd-l cal-hour" style={{ top: yOfMin(h) }}>{hourLabel(h)}</span>
+              ))}
+              {week.cols.map((col, ci) => {
+                const x = WEEK_AXIS + ci * wcw;
+                const isSel = sameDay(col.date, selDate);
+                const isOver = drag?.over && sameDay(drag.over, col.date);
+                const loose = col.due.filter((it) => !ON_CLASS.has(it.kind) || !col.meetings.some((m) => (m.marks || []).includes(it)));
+                return (
+                  <div key={col.dow} className={`cal-wcol${col.today ? ' is-today' : ''}${isSel ? ' is-sel' : ''}${isOver ? ' is-over' : ''}`} style={{ left: x, width: wcw, top: 0, height: FH }}>
+                    <span className="cd-l cal-wdow">{DOW3[col.dow]} <span className="cal-wdate">{col.date.getDate()}</span></span>
+                    <span className="cal-wdue">
+                      {loose.slice(0, 8).map((it) => (
+                        <span key={it.id} data-chip={it.id} className={`cal-dot is-big${it.done ? ' is-done' : ''}`} title={it.title} style={{ background: !it.done && startOfDay(it.due) < today ? 'var(--late)' : it.color }} />
+                      ))}
+                    </span>
+                    {col.meetings.map((m) => {
+                      const top = yOfMin(minutesOf(m.start)), bottom = yOfMin(minutesOf(m.end));
+                      const isLive = live && m.seriesId === live.seriesId && m.start.getTime() === live.start.getTime();
+                      const isHot = hot && hot.seriesId === m.seriesId && hot.start.getTime() === m.start.getTime();
+                      const lw = (wcw - 12) / (m.lanes || 1);
+                      return (
+                        <button
+                          key={`${m.seriesId}-${m.start.getTime()}`}
+                          type="button"
+                          data-meeting="1"
+                          className={`cal-block${m.end.getTime() <= nowTs ? ' is-past' : ''}${isLive ? ' is-live' : ''}${isHot ? ' is-hot' : ''}`}
+                          style={{ top: top + 2, height: Math.max(20, bottom - top - 4), left: 6 + (m.lane || 0) * lw, width: lw - 4 }}
+                          onClick={() => { setHot(isHot ? null : m); setSel(startOfDay(m.start).getTime()); }}
+                          aria-label={blockLabel(m, seriesById.get(m.seriesId), nowTs)}
+                        >
+                          <span className="cd-l cal-block__t">{m.summary}</span>
+                          <span className="cal-block__w">{fmtRange(m.start, m.end)}</span>
+                          {m.marks ? <span className="cal-block__marks">{m.marks.map((k) => <span key={k.id} className={`cd-l cal-mark${k.done ? ' is-done' : ''}`}>{KIND_LABEL[k.kind]?.split(',')[0].toUpperCase() || 'DUE'}</span>)}</span> : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+              {(() => {
+                const ci = week.cols.findIndex((c) => c.today);
+                const min = minutesOf(new Date(nowTs));
+                if (ci < 0 || min < term.fromMin || min > term.toMin) return null;
+                const y = yOfMin(min);
+                return (
+                  <>
+                    <span className="cal-now is-faint" style={{ left: WEEK_AXIS, width: FW - WEEK_AXIS, top: y }} />
+                    <span className="cal-now" style={{ left: WEEK_AXIS + ci * wcw, width: wcw, top: y }} />
+                    <span className="cd-l cal-nowmark" style={{ top: y }}>NOW</span>
+                  </>
+                );
+              })()}
+            </>
+          ) : (
+            <p className="cd-l cd-dim cal-empty">{loadingTimetable ? 'READING THE TIMETABLE…' : 'NO TIMETABLE · UPLOAD YOUR .ICS IN SETTINGS'}</p>
+          )}
+        </div>
       </div>
 
-      {hot && hot.work ? <WorkTip item={hot.work} anchor={hot.anchor} nowTs={nowTs} /> : null}
-      {hot && !hot.work ? (
-        <ScheduleTip
-          meeting={hot.meeting}
-          series={seriesById.get(hot.meeting.seriesId)}
-          anchor={hot.anchor}
-          nowTs={nowTs}
-        />
+      {/* --------------------------- the chosen day -------------------------- */}
+      <section className="cd-ui cd-side cal-day" style={L.left} aria-label="The chosen day">
+        {!L.portrait ? <div className="cd-k cd-keys__head"><span className="cd-l cd-bright">CALENDAR</span>{modes}</div> : null}
+        <h1 className="cd-brief__hi">{DAY_LONG(selDate)} {selDate.getDate()}</h1>
+        <p className="cd-l cal-day__sub">
+          <span className={rel === 0 ? 'cd-bright' : undefined}>{relText}</span> · {selDate.toLocaleDateString(undefined, { month: 'long' }).toUpperCase()}
+          {selItems.length ? <> · {selOpen} DUE{selLate ? <> · <span className="cd-late">{selLate} LATE</span></> : null}</> : null}
+        </p>
+
+        <div className="cal-scroll">
+          <div className="cd-k cal-day__head"><span className="cd-l cd-dim">DUE</span><span className="cd-l cd-dim">{selItems.length || ''}</span></div>
+          {selItems.length ? selItems.map((it) => {
+            const late = !it.done && startOfDay(it.due) < today;
+            return (
+              <div key={it.id} className={`cal-row${it.done ? ' is-done' : ''}${focusId === it.id ? ' is-focus' : ''}`}>
+                <button type="button" className="cal-box" onClick={() => toggleDone(it)} aria-label={it.done ? `Reopen ${it.title}` : `Mark ${it.title} done`} aria-pressed={it.done} />
+                <button type="button" className="cal-row__t" onClick={() => onOpenCase?.(it.rootId)} title={`Open ${it.caseName}`}>
+                  <span className="cal-row__title">{it.title}</span>
+                  <span className="cd-l cal-row__meta">
+                    <span className="cal-dot" style={{ background: it.color }} />{it.caseName.toUpperCase()}
+                    {it.parent ? <> · {short(it.parent, 18).toUpperCase()}</> : null}
+                    {late ? <> · <span className="cd-late">{lateBy(it, today)}D LATE</span></> : null}
+                    {it.priority === 'high' && !it.done ? <> · HIGH</> : null}
+                  </span>
+                </button>
+              </div>
+            );
+          }) : <p className="cal-none">Nothing due. Drag an entry onto this day to give it the date.</p>}
+
+          {selClasses.length ? (
+            <>
+              <div className="cd-k cal-day__head"><span className="cd-l cd-dim">CLASSES</span><span className="cd-l cd-dim">{selClasses.length}</span></div>
+              {selClasses.map((m) => {
+                const isLive = live && m.seriesId === live.seriesId && m.start.getTime() === live.start.getTime();
+                return (
+                  <div key={`${m.seriesId}-${m.start.getTime()}`} className={`cal-class${m.end.getTime() <= nowTs ? ' is-past' : ''}${isLive ? ' is-live' : ''}`}>
+                    <span className="cd-l cal-class__time">{fmtTime(m.start)}</span>
+                    <span className="cal-class__t">{m.summary}</span>
+                    <span className="cd-l cd-dim cal-class__where">{shortRoom(m.location)}</span>
+                  </div>
+                );
+              })}
+            </>
+          ) : null}
+        </div>
+      </section>
+
+      {/* ------------------------------ numbers ------------------------------ */}
+      {L.right ? (
+        <section className="cd-ui cd-side cal-side" style={L.right} aria-label={mode === 'month' ? 'The month' : 'The week'}>
+          <div className="cd-k cd-keys__head"><span className="cd-l cd-bright">{head}</span>{nav}</div>
+          {mode === 'month' ? (
+            <>
+              <div className="cd-an__grid">
+                <Stat label="DUE" value={stats.due} />
+                <Stat label="LATE" value={stats.late} late={stats.late > 0} />
+                <Stat label="DONE" value={stats.done} />
+                <Stat label="NEXT 7 DAYS" value={stats.week7} />
+                <Stat label="CLEAR DAYS" value={stats.clear} />
+                <Stat label={stats.peakDay ? `PEAK · ${SHORT(stats.peakDay)}` : 'PEAK'} value={stats.peak} />
+              </div>
+              <Load perDay={stats.perDay} today={today} sel={selDate} onPick={(d) => { setSel(d.getTime()); setFocusId(null); }} />
+              {stats.cases.length ? (
+                <div className="cd-an__cases">
+                  <div className="cd-k"><span className="cd-l cd-dim">OPEN BY CASE</span><span className="cd-l cd-dim">THIS MONTH</span></div>
+                  {stats.cases.slice(0, 5).map((c) => (
+                    <div key={c.id} className="cd-an__case cal-case">
+                      <span className="cd-an__dot" style={{ background: c.color }} />
+                      <span className="cd-l cd-an__name">{c.name.toUpperCase()}</span>
+                      <span className="cd-an__track"><span style={{ width: `${(c.n / stats.cases[0].n) * 100}%` }} /></span>
+                      <span className="cd-l cd-an__n">{c.n}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              <NextClass live={live} next={next} nowTs={nowTs} term={term} doneMeetings={doneMeetings} total={meetings.length} nowWeekNo={nowWeekNo} />
+            </>
+          ) : hot ? (
+            <ClassCard m={hot} series={seriesById.get(hot.seriesId)} nowTs={nowTs} onClose={() => setHot(null)} />
+          ) : (
+            <>
+              <div className="cd-an__grid">
+                <Stat label="CLASSES" value={week.count} />
+                <Stat label="HOURS" value={Math.round(week.minutes / 6) / 10} />
+                <Stat label="DUE" value={week.cols.reduce((a, c) => a + c.due.filter((x) => !x.done).length, 0)} />
+              </div>
+              <NextClass live={live} next={next} nowTs={nowTs} term={term} doneMeetings={doneMeetings} total={meetings.length} nowWeekNo={nowWeekNo} />
+              {series.length ? (
+                <div className="cd-an__cases">
+                  <div className="cd-k"><span className="cd-l cd-dim">COURSES</span><span className="cd-l cd-dim">{series.length}</span></div>
+                  {series.map((s) => (
+                    <div key={s.id} className="cal-course">
+                      <span className="cd-l cd-an__name">{s.summary.toUpperCase()}</span>
+                      <span className="cd-l cd-dim">{s.days.map((d) => DOW3[d].slice(0, 2)).join(' ')} · {fmtTime(s.first)}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </>
+          )}
+        </section>
       ) : null}
-    </>
-  )
+
+      {/* What is being carried, under the finger. */}
+      {drag ? (
+        <div className="cal-ghost" style={{ left: drag.x, top: drag.y }} aria-hidden="true">
+          <span className="cal-ghost__t">{short(drag.it.title, 34)}</span>
+          <span className="cd-l">{drag.over ? `→ ${SHORT(drag.over)}${sameDay(drag.over, drag.it.due) ? ' · NO CHANGE' : ''}` : 'OFF THE CALENDAR'}</span>
+        </div>
+      ) : null}
+
+      {toast ? (
+        <div className={`cd-ui cd-toast cal-toast${toast.error ? ' is-error' : ''}`} role="status" style={L.portrait ? undefined : { right: 32, bottom: 60 - 4, width: L.right.width }}>
+          <span className="cd-l">{toast.text}</span>
+          {toast.undo ? <button type="button" className="cd-l cd-link" onClick={() => { toast.undo(); setToast(null); }}>UNDO</button> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+const startOfMonthD = (ts) => { const d = new Date(ts); return new Date(d.getFullYear(), d.getMonth(), 1); };
+
+function Stat({ label, value, late }) {
+  return (
+    <div className="cd-an__stat">
+      <span className={`cd-an__num${late ? ' cd-late' : ''}`}>{value}</span>
+      <span className="cd-l cd-dim">{label}</span>
+    </div>
+  );
+}
+
+/* Entries still open on each day of the month, one bar a day. */
+function Load({ perDay, today, sel, onPick }) {
+  const [hover, setHover] = useState(-1);
+  const n = perDay.length;
+  const W = 200, H = 48, bw = W / n;
+  const max = Math.max(1, ...perDay.map((d) => d.open + d.done));
+  const h = hover >= 0 ? perDay[hover] : null;
+  return (
+    <div className="cd-an__chart">
+      <div className="cd-k cd-an__charthead">
+        <span className="cd-l cd-dim">{h ? SHORT(h.date) : 'LOAD · DUE A DAY'}</span>
+        <span className="cd-l">{h ? `${h.open} OPEN · ${h.done} DONE` : ''}</span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="cd-an__bars cal-load" onPointerLeave={() => setHover(-1)} role="img" aria-label="Entries due on each day of the month">
+        {perDay.map((d, i) => {
+          const ho = (d.open / max) * (H - 6), hd = (d.done / max) * (H - 6);
+          const isToday = sameDay(d.date, today), isSel = sameDay(d.date, sel);
+          return (
+            <g key={i} onPointerEnter={() => setHover(i)} onClick={() => onPick(d.date)} style={{ cursor: 'pointer' }}>
+              <rect x={i * bw} y={0} width={bw} height={H} fill="transparent" />
+              {hd ? <rect className="is-closed" x={i * bw + 1} y={H - 2 - ho - hd} width={bw - 2} height={hd} rx="1" /> : null}
+              {ho ? <rect className={`is-open${hover === i || isSel ? ' is-on' : ''}`} x={i * bw + 1} y={H - 2 - ho} width={bw - 2} height={ho} rx="1" /> : null}
+              {isToday ? <rect x={i * bw + bw / 2 - 0.5} y={H - 1} width="1" height="3" className="cal-load__today" /> : null}
+              {isSel ? <rect x={i * bw + 1} y={H + 3} width={bw - 2} height="1" className="cal-load__sel" /> : null}
+            </g>
+          );
+        })}
+        <line x1="0" x2={W} y1={H - 1.5} y2={H - 1.5} className="cd-an__base" />
+      </svg>
+    </div>
+  );
+}
+
+function NextClass({ live, next, nowTs, term, doneMeetings, total, nowWeekNo }) {
+  if (!term) return null;
+  const m = live || next;
+  const inTerm = nowWeekNo >= 1 && nowWeekNo <= term.weeks;
+  return (
+    <div className="cal-next">
+      <div className="cd-k"><span className="cd-l cd-dim">{live ? 'IN CLASS NOW' : 'NEXT CLASS'}</span><span className="cd-l cd-dim">{m ? (live ? `UNTIL ${fmtTime(live.end).toUpperCase()}` : sameDay(m.start, new Date(nowTs)) ? 'TODAY' : SHORT(m.start)) : ''}</span></div>
+      {m ? (
+        <div className="cal-next__body">
+          <span className="cd-an__num">{fmtTime(m.start)}</span>
+          <span className="cal-next__t">{m.summary}</span>
+          <span className="cd-l cd-dim">{shortRoom(m.location).toUpperCase()}</span>
+        </div>
+      ) : <p className="cal-none">No classes left this term.</p>}
+      <div className="cd-an__meter"><span style={{ width: `${total ? (doneMeetings / total) * 100 : 0}%` }} /></div>
+      <div className="cd-k"><span className="cd-l cd-dim">TERM</span><span className="cd-l">{inTerm ? `WEEK ${nowWeekNo} OF ${term.weeks}` : `${term.weeks} WEEKS · NOT IN SESSION`}</span></div>
+    </div>
+  );
+}
+
+function ClassCard({ m, series, nowTs, onClose }) {
+  const st = standing(m, nowTs);
+  return (
+    <div className="cal-classcard">
+      <h2 className="cd-title cal-classcard__t">{m.summary}</h2>
+      <div className="cd-k"><span className="cd-l cd-dim">WHEN</span><span className="cd-l">{SHORT(m.start)} · {fmtRange(m.start, m.end).toUpperCase()}</span></div>
+      <div className="cd-k"><span className="cd-l cd-dim">LENGTH</span><span className="cd-l">{fmtDuration(Math.round((m.end - m.start) / 60000)).toUpperCase()}</span></div>
+      <div className="cd-k"><span className="cd-l cd-dim">ROOM</span><span className="cd-l">{(shortRoom(m.location) || '—').toUpperCase()}</span></div>
+      {series ? <div className="cd-k"><span className="cd-l cd-dim">MEETS</span><span className="cd-l">{series.days.map((d) => DOW3[d]).join(' · ')}</span></div> : null}
+      <div className="cd-k"><span className="cd-l cd-dim">SESSION</span><span className="cd-l">{m.seriesIndex} OF {m.seriesCount}</span></div>
+      <div className="cd-k"><span className="cd-l cd-dim">STATUS</span><span className={`cd-l${st.tone === 'live' ? ' cd-bright' : ''}`}>{st.text.toUpperCase()}</span></div>
+      {m.marks ? m.marks.map((k) => (
+        <div key={k.id} className="cd-k"><span className="cd-l cd-dim">{(KIND_LABEL[k.kind] || 'Entry').split(',')[0].toUpperCase()}</span><span className={`cd-l${k.done ? ' cd-dim' : ''}`}>{short(k.title, 26).toUpperCase()}</span></div>
+      )) : null}
+      <button type="button" className="cd-l cd-link cal-classcard__x" onClick={onClose}>← THE WEEK</button>
+    </div>
+  );
 }

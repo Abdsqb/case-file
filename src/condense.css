@@ -150,7 +150,7 @@
 .cd-ui.cd-tag { pointer-events: auto; padding: 6px 8px !important; margin: -6px -8px; }
 .cd-tag.is-track { animation: cd-in 0.4s ease both; transition: opacity 0.2s ease; }
 .cd-tag.is-track { gap: 2px; }
-.cd-tag.is-track .cd-l { font-size: 6px; line-height: 8.4px; letter-spacing: 1.9px; }
+.cd-tag.is-track .cd-l { font-size: 7px; line-height: 9.8px; letter-spacing: 2.2px; }
 .cd-tag.is-track:hover .cd-l:first-child { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--ink-3); }
 .cd-tag.is-faded { opacity: 0.3; pointer-events: none; }
 .cd-tag.is-step { animation: cd-in 0.5s ease 0.55s both; }

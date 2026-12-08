@@ -6,9 +6,9 @@
  * where it is, so a pull that starts low still steps through every screen: the
  * steps shrink to fit the room below the finger. The first stretch picks
  * nothing, so letting go there cancels. The wordmark opens the same list as a
- * menu for a mouse, and so does the keyboard (useAltViews): tap Alt to open or
- * close it, ↑ ↓ and Enter to pick; or hold Alt, step with ↓ ↑ and let go of
- * Alt to go there, as Alt-Tab switches windows.
+ * menu for a mouse, and so does Alt (useAltViews), which opens it wherever
+ * the cursor is: hold Alt and click a screen (or let go of Alt over one);
+ * tap Alt and it stays open to click; ↑ ↓ and Enter work in it too.
  *
  * Each view wires the pull into its own gesture code with screenRuler() and
  * screenAt(); this file draws the list and the wordmark.
@@ -40,40 +40,62 @@ export function screenAt(r, y, n) {
 /** The ruler opened from the wordmark, as a menu. */
 export const menuRuler = () => ({ x: 32, top: 92, y0: 62, pick: -1, menu: true });
 
+/** The same menu opened at the cursor: its head just under the pointer, the
+    rows below it (or above, near the bottom of the screen), kept on screen. */
+export function menuRulerAt(px, py, n) {
+  const w = window.innerWidth, h = window.innerHeight;
+  const top = Math.max(84, Math.min(py + 32, h - 40 - (n - 1) * SCREEN_GAP));
+  return { x: Math.max(40, Math.min(px - 12, w - 220)), top, y0: top - 30, pick: -1, menu: true };
+}
+
 export const buzz = (ms = 8) => { try { navigator.vibrate?.(ms); } catch { /* no vibration */ } };
 
 /**
- * The screens from the keyboard. Alt alone (pressed and let go with nothing
- * else) opens the menu or closes it; while it is open ↑ ↓ move and Enter goes.
- * Alt held with ↓ or ↑ steps through the list, and letting go of Alt goes to
- * the one it is on. Alt with any other key is left to the browser (Alt + ←
- * is Back), and AltGr, which types characters, is never taken. Listens in the
- * capture phase so a screen's own arrow keys (the calendar's months) wait
- * while the list is open.
+ * Alt: the screens, at the cursor.
+ *   Hold Alt     the menu opens where the pointer is; click a screen, or let
+ *                go of Alt while pointing at one, to go there. Letting go
+ *                anywhere else closes it.
+ *   Tap Alt      (let go within a moment) it stays open, to click at leisure;
+ *                tap again, Esc, or a click elsewhere closes it.
+ *   ↑ ↓ Enter    move and go, while it is open (or with Alt held).
+ * Alt with any other key is left to the browser (Alt + ← is Back), and AltGr,
+ * which types characters, is never taken. Listens in the capture phase so a
+ * screen's own arrow keys (the calendar's months) wait while the menu is open.
  */
+const TAP_MS = 280;
 export function useAltViews({ views, setViews, list, onGo }) {
   const live = useRef(null);
   live.current = { views, list, onGo };
   useEffect(() => {
-    const s = { down: false, chord: false, stepped: false };
+    const s = { down: false, chord: false, stepped: false, opened: false, at: 0, x: window.innerWidth / 2, y: window.innerHeight / 3 };
+    const here = () => menuRulerAt(s.x, s.y, live.current.list.length);
     const step = (d) => setViews((v) => {
-      const base = v?.menu ? v : menuRuler();
+      const base = v?.menu ? v : here();
       const n = live.current.list.length;
       return { ...base, pick: base.pick < 0 ? (d > 0 ? 0 : n - 1) : (base.pick + d + n) % n };
     });
     const go = (k) => { const { list: l, onGo: to } = live.current; setViews(null); if (l[k]) to?.(l[k].id); };
-    const isAlt = (e) => e.key === 'Alt' && !e.ctrlKey && !e.metaKey;
+    const onMove = (e) => { s.x = e.clientX; s.y = e.clientY; };
     const onDown = (e) => {
       if (e.key === 'Alt') {
         e.preventDefault();               // Windows would otherwise put the focus on the browser's menu
-        if (!e.repeat && isAlt(e)) { s.down = true; s.chord = false; s.stepped = false; }
+        if (e.repeat || e.ctrlKey || e.metaKey) return;
+        const v = live.current.views;
+        s.down = true; s.chord = false; s.stepped = false; s.at = performance.now();
+        s.opened = false;
+        if (v && !v.menu) return;         // a pull is under way: leave it be
+        if (!v) { setViews(here()); s.opened = true; buzz(4); }
         return;
       }
       if (s.down) {
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
           e.preventDefault(); e.stopImmediatePropagation();
           s.stepped = true; step(e.key === 'ArrowUp' ? -1 : 1); buzz(4);
-        } else s.chord = true;
+        } else {
+          // Alt with another key is the browser's: put away what Alt opened.
+          s.chord = true;
+          if (s.opened) { setViews((v) => (v?.menu ? null : v)); s.opened = false; }
+        }
         return;
       }
       const v = live.current.views;
@@ -92,16 +114,22 @@ export function useAltViews({ views, setViews, list, onGo }) {
       e.preventDefault();
       if (s.chord) return;
       const v = live.current.views;
-      if (s.stepped) { if (v?.menu && v.pick >= 0) go(v.pick); return; }
-      if (v && !v.menu) return;           // a pull is under way: leave it be
-      setViews(v ? null : menuRuler());
-      buzz(4);
+      if (!v?.menu) return;               // already gone (a click went somewhere), or a pull
+      if (s.stepped) { if (v.pick >= 0) go(v.pick); return; }
+      const tap = performance.now() - s.at < TAP_MS;
+      if (tap) { if (!s.opened) setViews(null); return; }   // a tap opens it to stay, or closes it
+      // Held: let go over a screen to go there, anywhere else to close.
+      if (v.pick >= 0) go(v.pick); else setViews(null);
     };
     const onBlur = () => { s.down = false; };   // Alt + Tab to another window
+    window.addEventListener('pointermove', onMove, { capture: true, passive: true });
+    window.addEventListener('pointerdown', onMove, { capture: true, passive: true });
     window.addEventListener('keydown', onDown, true);
     window.addEventListener('keyup', onUp, true);
     window.addEventListener('blur', onBlur);
     return () => {
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerdown', onMove, true);
       window.removeEventListener('keydown', onDown, true);
       window.removeEventListener('keyup', onUp, true);
       window.removeEventListener('blur', onBlur);
@@ -134,6 +162,7 @@ export default function ScreenRuler({ ruler, list, onGo, onHover }) {
           style={{ top: ruler.top + k * SCREEN_GAP }}
           onClick={() => onGo?.(v.id)}
           onPointerEnter={() => { if (ruler.menu) onHover?.(k); }}
+          onPointerLeave={() => { if (ruler.menu) onHover?.(-1); }}
         >
           <span className="cd-slot__tick" />{v.label.toUpperCase()}
         </button>

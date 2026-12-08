@@ -352,3 +352,6 @@
 .cd :is(.cd-keys__head, .cd-panel__top) { border-image-source: var(--grain-hi) !important; }
 /* Boxes, rings and underlines keep their solid lines. */
 .cd :is(.cd-step__box, .cal-box, .cd-slider__none, .pl-insert, .cd-link) { border-image: none !important; }
+
+/* A mouse over a knot: it can be opened. */
+.cd.is-field.is-over-knot { cursor: pointer; }

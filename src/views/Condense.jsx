@@ -30,6 +30,7 @@ import { buildModel, dayLabel, dueText, laterSlots, noonOf, readLine, rnFor, sta
 import * as clerk from '../lib/clerk.js';
 import { dailySeries, dayDiff, flattenEntries, globalStats } from '../lib/metrics.js';
 import useTypewriter from '../ui/useTypewriter.js';
+import { usingMouse } from '../lib/pointer.js';
 import ScreenRuler, { Wordmark, menuRuler, screenAt, screenRuler, screensFor, useAltViews } from '../ui/ScreenRuler.jsx';
 
 /** How wide one letter of a tracker name runs (7px type, 2.2px tracking). */
@@ -314,6 +315,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     const st = S.current;
     const knot = st.mode === 'field' ? engine.current.knotAt(x, y) : null;
     const g = { id: ev.pointerId, x0: x, y0: y, x, y, knot, axis: null, lensKey: '' };
+    unhover();
     G.current = g;
     if (st.mode === 'field') {
       g.hold = setTimeout(() => {
@@ -327,9 +329,26 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     }
   };
 
+  // With a mouse, the knot under it lifts and brightens.
+  const hoverAt = (x, y) => {
+    const cloud = engine.current;
+    const k = S.current.mode === 'field' && usingMouse() ? cloud.knotAt(x, y) : null;
+    const id = k ? k.id : null;
+    if (id === cloud.hoverId) return;
+    cloud.hoverId = id;
+    rootRef.current?.classList.toggle('is-over-knot', id != null);
+  };
+  const unhover = () => { if (engine.current) engine.current.hoverId = null; rootRef.current?.classList.remove('is-over-knot'); };
+
   const onPointerMove = (ev) => {
     const g = G.current;
-    if (!g || ev.pointerId !== g.id) return;
+    if (!g) {
+      if (ev.target.closest('.cd-tag')) return;
+      if (ev.pointerType === 'mouse' && !ev.target.closest('input, textarea, button, a, .cd-ui')) hoverAt(ev.clientX, ev.clientY);
+      else unhover();
+      return;
+    }
+    if (ev.pointerId !== g.id) return;
     g.x = ev.clientX; g.y = ev.clientY;
     const dx = g.x - g.x0, dy = g.y - g.y0;
     if (g.axis === 'look') { lensUpdate(g.x, g.y); return; }
@@ -501,6 +520,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       onPointerMove={onPointerMove}
       onPointerUp={(e) => endGesture(e)}
       onPointerCancel={(e) => endGesture(e, true)}
+      onPointerLeave={unhover}
       onContextMenu={(e) => { if (!e.target.closest('input, textarea')) e.preventDefault(); }}
     >
       <canvas ref={canvasRef} className="cd-canvas" aria-hidden="true" />
@@ -561,6 +581,8 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
           className={`cd-ui cd-tag is-track${t.right ? '' : ' is-left'}${mode === 'look' ? ' is-faded' : ''}`}
           style={t.right ? { left: t.ax, top: t.top } : { right: size.w - t.ax, top: t.top }}
           onClick={() => openEntry(t.e)}
+          onPointerEnter={(ev) => { if (ev.pointerType === 'mouse' && engine.current) engine.current.hoverId = t.e.id; }}
+          onPointerLeave={unhover}
         >
           <div className="cd-l cd-bright">{pad2(t.num)} &nbsp;{short(t.e.title.toUpperCase(), 26)}</div>
           <div className={`cd-l${t.e.dayDiff != null && t.e.dayDiff < 0 ? ' cd-late' : ''}`}>{offsetText(t.e, nowMs)} &nbsp;·&nbsp; {t.e.caseName.toUpperCase()}</div>

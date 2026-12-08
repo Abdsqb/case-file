@@ -88,7 +88,9 @@ export class Cloud {
     this.lens = { x: 0, y: 0, r: 130, on: 0, onT: 0 };
     this.lensTrack = [];
     this.drag = null;           // { id, dx, dy, to: [x, y] | null }
-    this.ghost = null;          // { x, y, from: [x, y] }
+    this.hoverId = null;        // the knot under a mouse: lifted a little, brighter, the rest a touch dimmer
+    this.hoverEi = -2; this.hover = 0;
+    this.ghost = null;         // { x, y, from: [x, y] }
     this.calm = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     this.raf = 0;
     this.t0 = performance.now();
@@ -463,6 +465,11 @@ export class Cloud {
     const fadeCloud = 1 - 0.9 * e;
     const opening = e > 0.0005 && this.openId != null;
     const openEi = this.openId != null ? this.entIndex.get(this.openId) : -2;
+    // Hover: the knot rises a few pixels and brightens; everything else dims slightly.
+    const hEi = this.hoverId != null && !drag && !opening ? (this.entIndex.get(this.hoverId) ?? -2) : -2;
+    if (hEi >= 0) this.hoverEi = hEi;
+    this.hover += ((hEi >= 0 ? 1 : 0) - this.hover) * 0.16;
+    const hv = this.hover > 0.005 ? this.hover : 0, hiEi = this.hoverEi;
 
     // The cloud.
     const g = this.cloud;
@@ -471,9 +478,12 @@ export class Cloud {
       const drift = kind === 1 ? 2.2 : kind === 0 ? 2.6 : 0.9;
       let tx = g.hx[i] + Math.sin(T * 0.5 + g.ph[i]) * drift * amp, ty = g.hy[i] + Math.cos(T * 0.42 + g.ph[i] * 1.3) * drift * amp;
       if (drag && g.ent[i] === dragEi) { tx += drag.dx; ty += drag.dy; }
+      const hot = hv && g.ent[i] === hiEi;
+      if (hot) ty -= 4 * hv;
       g.vx[i] = g.vx[i] * g.d[i] + (tx - g.x[i]) * g.k[i]; g.vy[i] = g.vy[i] * g.d[i] + (ty - g.y[i]) * g.k[i];
       g.x[i] += g.vx[i]; g.y[i] += g.vy[i];
       let a = g.a[i] * this.cloudDim;
+      if (hv) a = hot ? Math.min(1, a + (Math.min(1, a * 1.6 + 0.12) - a) * hv) : a * (1 - 0.14 * hv);
       if (L.on > 0.01) { const d = Math.hypot(g.x[i] - L.x, g.y[i] - L.y); if (d < L.r) a = a + (g.a[i] - a) * L.on; }
       // While an entry is open the field thins to a faint ground; its own knot goes entirely.
       if (opening) a *= g.ent[i] === openEi ? 1 - e : fadeCloud;
@@ -604,6 +614,13 @@ export class Cloud {
         const ly = sy - 18 + (this.labelDy.get(id) || 0);
         ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + (right ? 16 : -16), ly); const lx = 30 + (this.labelDx.get(id) || 0);
         ctx.lineTo(sx + (right ? lx : -lx), ly); ctx.stroke();
+      }
+      // The hovered knot, if it has no bracket of its own, gets a faint one.
+      const hid = this.hover > 0.02 ? this.model?.entries[this.hoverEi]?.id : null;
+      if (hid != null && !tr.includes(hid)) {
+        const [x, y] = this.nodeOf(hid); const s = this.trackSize(hid);
+        ctx.strokeStyle = `rgba(236,236,232,${0.55 * this.hover * fieldA})`;
+        bracket(ctx, x - s / 2, y - s / 2, s, s, 6);
       }
       // A late entry carries one red dot.
       ctx.fillStyle = LATE;

@@ -8,7 +8,8 @@
 // v6: the mark became a folder tab over the entries, in turquoise.
 // v7: the sign-in screen, for the hosted app.
 // v8: a dark first frame, and dark launch screens for the home-screen app.
-const CACHE = 'case-file-v8';
+// v9: the mark redrawn in points: the folder and its entries.
+const CACHE = 'case-file-v9';
 const SHELL = ['/', '/index.html', '/manifest.json', '/favicon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', event => {

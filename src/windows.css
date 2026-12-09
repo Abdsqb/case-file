@@ -1,0 +1,147 @@
+/* The two windows every screen carries, drawn in points: the notes pad
+   (Shift+N, ui/NotesDrawer.jsx) and today's to-do (Shift+T,
+   ui/TodayWindow.jsx). Their own sheets (styles.css, linear.css, mobile.css)
+   still place and move them; this only changes how they look: the screens'
+   black, a hairline with brackets at the corners, Manrope, and labels in
+   small spaced capitals. `html` in front of each rule so it outweighs those
+   sheets without !important. Imported after linear.css. */
+
+html .card.todo,
+html .notes {
+  --ink: #ECECE8;
+  --ink-2: rgba(236, 236, 232, 0.62);
+  --ink-3: rgba(236, 236, 232, 0.34);
+  --ink-4: rgba(236, 236, 232, 0.12);
+  --late: #FF5A4E;
+  --b: rgba(236, 236, 232, 0.9);
+  background-color: #08080a;
+  background-image:
+    linear-gradient(var(--b), var(--b)), linear-gradient(var(--b), var(--b)),
+    linear-gradient(var(--b), var(--b)), linear-gradient(var(--b), var(--b)),
+    linear-gradient(var(--b), var(--b)), linear-gradient(var(--b), var(--b)),
+    linear-gradient(var(--b), var(--b)), linear-gradient(var(--b), var(--b));
+  background-repeat: no-repeat;
+  background-size: 10px 1px, 1px 10px, 10px 1px, 1px 10px, 10px 1px, 1px 10px, 10px 1px, 1px 10px;
+  background-position: 0 0, 0 0, 100% 0, 100% 0, 0 100%, 0 100%, 100% 100%, 100% 100%;
+  border: 1px solid rgba(236, 236, 232, 0.16);
+  border-radius: 0;
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.85);
+  color: var(--ink);
+  font-family: 'Manrope Variable', Manrope, system-ui, sans-serif;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* What is behind dims to the screens' black rather than going out. */
+html .todoscrim { background: rgba(5, 5, 6, 0.8); }
+html .notescrim { background: rgba(5, 5, 6, 0.55); }
+
+/* The small capitals every screen labels with. */
+html .card.todo .flow__name,
+html .card.todo .flow__count,
+html .card.todo .statpill,
+html .card.todo .entry__meta,
+html .card.todo .card__foot,
+html .card.todo .todo__offer .entry__action,
+html .notes .notes__hint,
+html .notes .notes__filed,
+html .notes .notes__file {
+  font-family: inherit;
+  font-size: 8px;
+  line-height: 12px;
+  font-weight: 600;
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+}
+
+/* ---------------------------- today's to-do ---------------------------- */
+
+html .card.todo .flow__bar { border-bottom: 1px solid var(--ink-3); padding-bottom: 10px; }
+html .card.todo .flow__name { font-size: 10px; letter-spacing: 3.2px; color: var(--ink); }
+html .card.todo .flow__count { color: var(--ink-3); }
+html .card.todo .flow__sep { color: var(--ink-4); margin: 0 6px; }
+html .card.todo .statpill {
+  height: auto; padding: 0; border: 0; border-radius: 0; background: none; color: var(--ink-2);
+  box-shadow: none;
+}
+html .card.todo .statpill::before { width: 4px; height: 4px; background: var(--ink); box-shadow: none; animation: none; }
+html .card.todo .statpill--idle::before { background: transparent; box-shadow: inset 0 0 0 1px var(--ink-3); }
+html .card.todo .sheet__close,
+html .notes .sheet__close { color: var(--ink-3); background: none; border: 0; border-radius: 0; }
+html .card.todo .sheet__close:hover,
+html .notes .sheet__close:hover { color: var(--ink); }
+
+/* Typing a task: a line, as the screens' fields are. */
+html .card.todo .todo__add {
+  background: none; border: 0; border-radius: 0; box-shadow: none;
+  border-bottom: 1px solid var(--ink-4); padding: 4px 0 8px;
+}
+html .card.todo .todo__add input {
+  font-family: inherit; font-size: 13px; font-weight: 400; color: var(--ink);
+  background: none; border: 0; padding: 4px 0;
+}
+html .card.todo .todo__add input::placeholder { color: var(--ink-3); }
+
+/* A row: the tick, its title and where it is from, on a hairline. */
+html .card.todo .entry.todo__row {
+  background: none; border: 0; border-radius: 0; box-shadow: none;
+  border-bottom: 1px solid var(--ink-4); padding: 10px 0; gap: 12px;
+}
+html .card.todo .entry.todo__row:hover { background: none; }
+html .card.todo .todo__item { margin-bottom: 0; }
+html .card.todo .entry__title { font-family: inherit; font-size: 13px; font-weight: 400; color: var(--ink); }
+html .card.todo .entry--done .entry__title { color: var(--ink-3); text-decoration: line-through; text-decoration-color: var(--ink-4); }
+html .card.todo .entry__meta { color: var(--ink-3); gap: 0 10px; }
+html .card.todo .entry__case { color: var(--ink-3); }
+html .card.todo .entry__check {
+  width: 11px; height: 11px; margin-top: 3px; border: 1px solid var(--ink-3); border-radius: 0;
+  background: none; color: transparent; transition: background 0.15s ease, border-color 0.15s ease;
+}
+html .card.todo .entry__check:hover { border-color: var(--ink); }
+html .card.todo .entry__check[aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: #050506; }
+html .card.todo .entry__check svg { width: 8px; height: 8px; }
+html .card.todo .entry__action { color: var(--ink-3); background: none; border: 0; border-radius: 0; }
+html .card.todo .entry__action:hover { color: var(--ink); background: none; }
+html .card.todo .entry--dragging { opacity: 0.4; }
+
+html .card.todo .todo__offer {
+  background: none; border: 0; border-radius: 0; padding: 10px 0;
+  border-bottom: 1px solid var(--ink-4);
+}
+html .card.todo .todo__offer-text { font-size: 12px; color: var(--ink-2); }
+html .card.todo .todo__offer .entry__action { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--ink-3); }
+html .card.todo .todo__empty { font-size: 12px; line-height: 18px; color: var(--ink-3); }
+html .card.todo .todo__empty .mono { font-family: inherit; color: var(--ink-2); }
+
+/* Along the bottom: how much of today is done, as a hairline that fills. */
+html .card.todo .card__foot { border-top: 1px solid var(--ink-4); color: var(--ink-3); background: none; }
+html .card.todo .meter__track { height: 1px; border-radius: 0; background: var(--ink-4); }
+html .card.todo .meter__fill { border-radius: 0; background: var(--ink); box-shadow: none; transition: width 0.5s cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+/* A phone swipes a row left for its delete. */
+html .card.todo .todo__del { background: var(--late); border-radius: 0; }
+
+/* ------------------------------ the notes pad ------------------------------ */
+
+html .notes .md .cm-editor,
+html .notes .md .cm-content { color: var(--ink); caret-color: var(--ink); }
+html .notes .md .cm-content { font-family: inherit; font-size: 14px; line-height: 1.6; }
+html .notes .md ::selection,
+html .notes .md .cm-content ::selection { background: rgba(236, 236, 232, 0.2); }
+html .notes .notes__foot { border-top: 1px solid var(--ink-4); padding-top: 10px; }
+html .notes .notes__hint { color: var(--ink-3); letter-spacing: 1.2px; }
+html .notes .notes__filed { color: var(--ink-2); }
+html .notes .notes__filed--bad { color: var(--late); }
+html .notes .notes__file {
+  height: auto; padding: 6px 0; border: 0; border-radius: 0; background: none; box-shadow: none;
+  color: var(--ink); text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--ink-3);
+}
+html .notes .notes__file:disabled { color: var(--ink-3); text-decoration: none; }
+
+/* The phone's sheets keep their handle, squared off. */
+html .card.todo .sheet__grab span,
+html .notes .sheet__grab span { border-radius: 0; background: var(--ink-3); }
+
+/* The phone's floating to-do button belonged to the old shell; the screens of
+   points are left clear of it. Shift+T opens the list. */
+html .todofab { display: none; }

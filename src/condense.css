@@ -78,13 +78,23 @@
 .cd-toggle { color: var(--ink-3) !important; padding: 7px 6px !important; position: relative; transition: color 0.15s ease; }
 .cd-toggle:hover { color: var(--ink-2) !important; }
 .cd-toggle.is-on { color: var(--ink) !important; }
-.cd-toggle.is-on::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 3px; height: 1px; background: var(--ink); }
+/* The underline draws out from the middle when a toggle comes on, and back in when it goes off. */
+.cd-toggle::after {
+  content: ''; position: absolute; left: 6px; right: 6px; bottom: 3px; height: 1px; background: var(--ink);
+  transform: scaleX(0); transition: transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.cd-toggle.is-on::after { transform: scaleX(1); }
 
+/* A note rises in, and sinks away as it goes (ui/Points.jsx usePresence). */
+@keyframes cd-toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .cd-toast {
   display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
   padding: 0 0 10px; margin-bottom: 4px;
-  animation: cd-in 0.2s ease both;
+  animation: cd-toast-in 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  transition: opacity 0.2s ease, transform 0.24s ease;
 }
+.cd-toast.is-leaving { opacity: 0; transform: translateY(4px); pointer-events: none; }
+html.motion-reduced .cd-toast { animation: none; transition: none; }
 .cd-toast > .cd-l:first-child { color: var(--ink); white-space: normal; overflow-wrap: anywhere; }
 .cd-toast.is-error > .cd-l:first-child { color: var(--late); }
 .cd-toast.is-detail { position: absolute; max-width: 420px; }
@@ -143,6 +153,8 @@
 .cd-fieldmarks > * { position: absolute; }
 .cd-center { width: 100px; text-align: center; }
 .cd-rim { color: var(--ink-3) !important; }
+/* The rings name themselves a little brighter than the cases do. */
+.cd-fieldmarks .cd-ring { color: rgba(236, 236, 232, 0.52); }
 
 /* Names beside trackers, steps, the lens and the ghost. */
 .cd-tag { position: absolute; pointer-events: none; display: grid; gap: 3px; }
@@ -153,7 +165,9 @@
 .cd-tag.is-track .cd-l { font-size: 7px; line-height: 9.8px; letter-spacing: 2.2px; }
 .cd-tag.is-track:hover .cd-l:first-child { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--ink-3); }
 .cd-tag.is-faded { opacity: 0.3; pointer-events: none; }
-.cd-tag.is-step { animation: cd-in 0.5s ease 0.55s both; }
+/* An entry opened: its steps rise in one after another as the points settle. */
+.cd-tag.is-step { animation: cd-toast-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) calc(0.5s + var(--i, 0) * 70ms) backwards; }
+html.motion-reduced .cd-tag.is-step { animation: none; }
 .cd-tag.is-step:hover .cd-l:first-child { color: var(--ink); }
 .cd-tag.is-ghost { animation: cd-in 0.25s ease both; }
 .cd-tag.is-ghost .cd-l:first-child { color: var(--ink-2); }

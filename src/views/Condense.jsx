@@ -31,6 +31,7 @@ import * as clerk from '../lib/clerk.js';
 import { dailySeries, dayDiff, flattenEntries, globalStats } from '../lib/metrics.js';
 import useTypewriter from '../ui/useTypewriter.js';
 import { usingMouse } from '../lib/pointer.js';
+import { usePresence } from '../ui/Points.jsx';
 import ScreenRuler, { Wordmark, menuRuler, screenAt, screenRuler, screensFor, useAltViews } from '../ui/ScreenRuler.jsx';
 
 /** How wide one letter of a tracker name runs (7px type, 2.2px tracking). */
@@ -123,6 +124,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const [hotId, setHotId] = useState(null);         // the knot under the mouse
   const [text, setText] = useState('');
   const [toast, setToast] = useState(null);
+  const [toastShown, toastLeaving] = usePresence(toast);
   const [landed, setLanded] = useState(null);
   const [track, setTrack] = useState(() => readStr(TRACK_KEY, 'high'));
   const [rings, setRings] = useState(() => readStr(RINGS_KEY, 'on') === 'on');
@@ -675,10 +677,10 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
 
       {inField && ready ? (
         <div className="cd-ui cd-side cd-controls" style={cloud.portrait ? undefined : { right: 32, bottom: size.h - field.y1, width: Math.min(240, size.w - field.x1 - 72) }}>
-          {toast ? (
-            <div className={`cd-toast${toast.error ? ' is-error' : ''}`} role="status">
-              <span className="cd-l">{toast.text}</span>
-              {toast.undo ? <button type="button" className="cd-l cd-link" onClick={() => { toast.undo(); setToast(null); }}>UNDO</button> : null}
+          {toastShown && mode !== 'detail' ? (
+            <div className={`cd-toast${toastShown.error ? ' is-error' : ''}${toastLeaving ? ' is-leaving' : ''}`} role="status">
+              <span className="cd-l">{toastShown.text}</span>
+              {toastShown.undo && !toastLeaving ? <button type="button" className="cd-l cd-link" onClick={() => { toastShown.undo(); setToast(null); }}>UNDO</button> : null}
             </div>
           ) : null}
           {[['TRACK', TRACKS], ['DUE', TRACKS_DUE]].map(([name, list]) => (
@@ -714,7 +716,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
                 type="button"
                 key={s.id}
                 className={`cd-ui cd-tag is-step${right ? '' : ' is-left'}`}
-                style={right ? { left: s.x + s.s / 2 + 32, top: s.y - s.s / 2 - 23 } : { right: size.w - (s.x - s.s / 2 - 32), top: s.y - s.s / 2 - 23 }}
+                style={{ ...(right ? { left: s.x + s.s / 2 + 32, top: s.y - s.s / 2 - 23 } : { right: size.w - (s.x - s.s / 2 - 32), top: s.y - s.s / 2 - 23 }), '--i': k }}
                 onClick={() => toggleStep(sub)}
                 aria-pressed={sub.completed}
               >
@@ -745,10 +747,10 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
         </>
       ) : null}
 
-      {mode === 'detail' && toast ? (
-        <div className={`cd-ui cd-toast is-detail${toast.error ? ' is-error' : ''}`} role="status" style={cloud.portrait ? undefined : { right: 32, top: 24, width: Math.min(280, size.w - field.x1 - 72) }}>
-          <span className="cd-l">{toast.text}</span>
-          {toast.undo ? <button type="button" className="cd-l cd-link" onClick={() => { toast.undo(); setToast(null); }}>UNDO</button> : null}
+      {mode === 'detail' && toastShown ? (
+        <div className={`cd-ui cd-toast is-detail${toastShown.error ? ' is-error' : ''}${toastLeaving ? ' is-leaving' : ''}`} role="status" style={cloud.portrait ? undefined : { right: 32, top: 24, width: Math.min(280, size.w - field.x1 - 72) }}>
+          <span className="cd-l">{toastShown.text}</span>
+          {toastShown.undo && !toastLeaving ? <button type="button" className="cd-l cd-link" onClick={() => { toastShown.undo(); setToast(null); }}>UNDO</button> : null}
         </div>
       ) : null}
     </div>

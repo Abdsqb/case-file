@@ -17,6 +17,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Lattice } from '../lib/condense/lattice.js';
 import { give } from '../lib/condense/handoff.js';
 import ScreenRuler, { Wordmark, buzz, menuRuler, screenAt, screenRuler, screensFor, useAltViews } from './ScreenRuler.jsx';
+import '../points.css';
 
 const MOVE_PX = 10;
 

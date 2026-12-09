@@ -1,5 +1,15 @@
 /**
- * Settings.jsx — the app's preference surface.
+ * Settings.jsx — what can be set, and how this install stands.
+ *
+ * Full screen, as every screen of points is (ui/Field.jsx):
+ *   - the frame is the archive in points: a row for each case and a small
+ *     patch for each entry in it, open ones bright, closed ones faint, late
+ *     ones brightest. Tap a row to open the case.
+ *   - the left column is what can be set: motion, the calendar (the week's
+ *     first day, the class timetable) and the maintenance of this browser.
+ *   - the right column is how the install stands: its version and counts,
+ *     the memory it is using, and the clerk: which providers it can reach and
+ *     what it sends them.
  *
  * Every control writes through lib/settings.js, which owns the storage, the
  * `casefile:settings` event and the stamps on <html>; this file is only the
@@ -8,14 +18,10 @@
  * lib/settings.js so it does not drag the view into the first bundle.
  */
 
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react'
-import { Card, CardHead, Metric, Pill, PillSelect, Toggle } from '../ui/primitives.jsx'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import '@fontsource-variable/manrope'
+import '../condense.css'
+import '../field.css'
 import {
   TIMETABLE_CHANGED,
   clearTimetable,
@@ -27,161 +33,99 @@ import {
   saveTimetable,
 } from '../lib/api.js'
 import * as clerk from '../lib/clerk.js'
-import { globalStats } from '../lib/metrics.js'
-import { BACKDROPS, DEFAULT_BACKDROP, paintStill, readColours } from '../ui/backdrops.js'
-import ThemeEditor from './ThemeEditor.jsx'
-import {
-  BLURS,
-  RADII,
-  DEFAULT_BLUR,
-  DEFAULT_RADIUS,
-  KEY_BACKDROP,
-  KEY_BACKDROP_BLUR,
-  KEY_SLAT_SHADE,
-  SLAT_SHADES,
-  DEFAULT_SLAT_SHADE,
-  readSlatShade,
-  KEY_PARALLAX,
-  KEY_RADIUS,
-  KEY_CARD_GLASS,
-  KEY_REDUCED_MOTION,
-  KEY_WEEK_START,
-  KEY_THEME,
-  applyMotionPreference,
-  applyPreferences,
-  clearSettings,
-  readBackdrop,
-  readBackdropBlur,
-  readRadius,
-  readSetting,
-  readTheme,
-  useSetting,
-  writeSetting,
-} from '../lib/settings.js'
+import { flattenEntries, globalStats, statusTone } from '../lib/metrics.js'
+import { KEY_REDUCED_MOTION, KEY_WEEK_START, applyPreferences, clearSettings, useSetting, writeSetting } from '../lib/settings.js'
+import { caseColor } from '../ui/nav.js'
+import { roundLayout, useField, useLattice } from '../ui/Field.jsx'
+import { buzz } from '../ui/ScreenRuler.jsx'
+import { Reveal } from '../ui/Points.jsx'
 
 export * from '../lib/settings.js'
 
+const APP_VERSION = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_APP_VERSION) || '0.2.0'
+const BUILD_MODE = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.MODE) || 'development'
+
+const HEAD = 40            // the frame's own line
+const MEMORY_POLL_MS = 5000
+
+const cx = (...p) => p.filter(Boolean).join(' ')
+const upper = (s) => String(s || '').toUpperCase()
+
 /* ------------------------------------------------------------------ *
- * small local helpers
+ * readings
  * ------------------------------------------------------------------ */
-
-const APP_VERSION =
-  (typeof import.meta !== 'undefined' &&
-    import.meta.env &&
-    import.meta.env.VITE_APP_VERSION) ||
-  '0.2.0'
-
-const BUILD_MODE =
-  (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.MODE) || 'development'
 
 /** One clock for the view: the app's if it passed one, ours otherwise. */
 function useClock(external, interval = 30000) {
-  const fixed =
-    external instanceof Date
-      ? external.getTime()
-      : Number.isFinite(external)
-        ? external
-        : null
+  const fixed = external instanceof Date ? external.getTime() : Number.isFinite(external) ? external : null
   const [tick, setTick] = useState(() => Date.now())
-
   useEffect(() => {
     if (fixed !== null) return undefined
     const id = setInterval(() => setTick(Date.now()), interval)
     return () => clearInterval(id)
   }, [fixed, interval])
-
   return fixed === null ? tick : fixed
 }
 
-/**
- * Cases, from the prop when the app supplies them and from the API when it
- * does not — so this view is correct however it is mounted.
- */
+/** Cases, from the prop when the app supplies them and from the API when it does not. */
 function useProjects(external) {
   const provided = Array.isArray(external)
   const [state, setState] = useState({ data: [], status: provided ? 'ready' : 'loading' })
-  const gen = useRef(0)
-
   useEffect(() => {
     if (provided) return undefined
-    const id = gen.current + 1
-    gen.current = id
     let alive = true
     listProjects()
-      .then((rows) => {
-        if (!alive || gen.current !== id) return
-        setState({ data: Array.isArray(rows) ? rows.filter(Boolean) : [], status: 'ready' })
-      })
-      .catch(() => {
-        if (!alive || gen.current !== id) return
-        setState({ data: [], status: 'error' })
-      })
-    return () => {
-      alive = false
-    }
+      .then((rows) => { if (alive) setState({ data: Array.isArray(rows) ? rows.filter(Boolean) : [], status: 'ready' }) })
+      .catch(() => { if (alive) setState({ data: [], status: 'error' }) })
+    return () => { alive = false }
   }, [provided])
-
   return provided ? { data: external, status: 'ready' } : state
 }
 
 /** True when this browser has anything to clear. */
 function cacheSupported() {
   if (typeof window === 'undefined') return false
-  const sw = typeof navigator !== 'undefined' && !!navigator.serviceWorker
-  const cache = typeof window.caches !== 'undefined'
-  return sw || cache
+  return (typeof navigator !== 'undefined' && !!navigator.serviceWorker) || typeof window.caches !== 'undefined'
 }
 
 async function purgeAppCache() {
   const jobs = []
   if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
-    jobs.push(
-      Promise.resolve()
-        .then(() =>
-          navigator.serviceWorker.getRegistrations
-            ? navigator.serviceWorker.getRegistrations()
-            : []
-        )
-        .then((regs) => Promise.all((regs || []).map((r) => r.unregister())))
-    )
+    jobs.push(Promise.resolve()
+      .then(() => (navigator.serviceWorker.getRegistrations ? navigator.serviceWorker.getRegistrations() : []))
+      .then((regs) => Promise.all((regs || []).map((r) => r.unregister()))))
   }
   if (typeof window !== 'undefined' && typeof window.caches !== 'undefined') {
-    jobs.push(
-      Promise.resolve()
-        .then(() => window.caches.keys())
-        .then((keys) => Promise.all((keys || []).map((k) => window.caches.delete(k))))
-    )
+    jobs.push(Promise.resolve()
+      .then(() => window.caches.keys())
+      .then((keys) => Promise.all((keys || []).map((k) => window.caches.delete(k)))))
   }
   await Promise.all(jobs)
 }
 
-/* ------------------------------------------------------------------ *
- * memory
- * ------------------------------------------------------------------ */
-
-const MEMORY_POLL_MS = 5000
-
-/** Bytes as { value, unit } for a Metric: KB under a megabyte, GB over a gigabyte. */
-function sizeOf(bytes) {
-  if (!Number.isFinite(bytes) || bytes < 0) return { value: '—', unit: null }
-  const KB = 1024
-  const MB = KB * 1024
-  const GB = MB * 1024
-  if (bytes >= GB) return { value: (bytes / GB).toFixed(1), unit: 'GB' }
-  if (bytes >= MB) return { value: (bytes / MB).toFixed(bytes < 10 * MB ? 1 : 0), unit: 'MB' }
-  return { value: Math.max(1, Math.round(bytes / KB)), unit: 'KB' }
+/** Bytes, as '12 MB': KB under a megabyte, GB over a gigabyte. */
+function sizeText(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '—'
+  const KB = 1024, MB = KB * 1024, GB = MB * 1024
+  if (bytes >= GB) return `${(bytes / GB).toFixed(1)} GB`
+  if (bytes >= MB) return `${(bytes / MB).toFixed(bytes < 10 * MB ? 1 : 0)} MB`
+  return `${Math.max(1, Math.round(bytes / KB))} KB`
 }
 
-function sizeText(bytes) {
-  const s = sizeOf(bytes)
-  return s.unit ? `${s.value} ${s.unit}` : s.value
+function uptimeText(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0))
+  if (s < 60) return `${s}S`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}M`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h}H ${String(m % 60).padStart(2, '0')}M`
+  return `${Math.floor(h / 24)}D ${h % 24}H`
 }
 
 /**
- * The tab's JavaScript heap, where the browser will say. Chromium only —
+ * The tab's JavaScript heap, where the browser will say. Chromium only:
  * `performance.memory` is non-standard, and the standard replacement needs a
- * cross-origin-isolated page, which this one is not. Null everywhere else,
- * and the panel says so rather than showing a zero.
+ * cross-origin-isolated page, which this one is not.
  */
 function readTabHeap() {
   try {
@@ -193,42 +137,30 @@ function readTabHeap() {
 }
 
 /**
- * Both halves of the reading, refreshed every few seconds while Settings is
- * open and the tab is in front. A hidden tab is not looked at, and polling it
- * would be the panel adding to the number it reports.
+ * The server's reading and the tab's, refreshed every few seconds while this
+ * screen is open and the tab is in front. One chain of polls, ever: coming
+ * back to the tab mid-request must not start a second one beside it.
  */
 function useMemoryReading() {
   const [reading, setReading] = useState({ server: null, tab: readTabHeap(), status: 'loading' })
-
   useEffect(() => {
     let alive = true
     let timer = null
-    // One chain of polls, ever: coming back to the tab mid-request must not
-    // start a second one alongside it.
     let inFlight = false
-
     const tick = () => {
       if (timer) clearTimeout(timer)
       timer = null
-      if (inFlight || (typeof document !== 'undefined' && document.hidden)) return
+      if (inFlight || document.hidden) return
       inFlight = true
       getMemory()
-        .then((server) => {
-          if (alive) setReading({ server, tab: readTabHeap(), status: 'ready' })
-        })
-        .catch(() => {
-          if (alive) setReading((r) => ({ ...r, tab: readTabHeap(), status: 'error' }))
-        })
+        .then((server) => { if (alive) setReading({ server, tab: readTabHeap(), status: 'ready' }) })
+        .catch(() => { if (alive) setReading((r) => ({ ...r, tab: readTabHeap(), status: 'error' })) })
         .finally(() => {
           inFlight = false
           if (alive) timer = setTimeout(tick, MEMORY_POLL_MS)
         })
     }
-
-    const onVisible = () => {
-      if (!document.hidden) tick()
-    }
-
+    const onVisible = () => { if (!document.hidden) tick() }
     tick()
     document.addEventListener('visibilitychange', onVisible)
     return () => {
@@ -237,7 +169,6 @@ function useMemoryReading() {
       document.removeEventListener('visibilitychange', onVisible)
     }
   }, [])
-
   return reading
 }
 
@@ -245,396 +176,72 @@ function useMemoryReading() {
  * pieces
  * ------------------------------------------------------------------ */
 
-/**
- * The switch's visible text is its state; the name is carried invisibly so
- * the accessible name reads "Reduce motion — On" rather than just "On".
- */
-function SwitchState({ name, on }) {
+/** A setting picked from a row of toggles. */
+function Choice({ value, options, onChange, label }) {
   return (
-    <>
-      <span className="sr-only">{name} — </span>
-      {on ? 'On' : 'Off'}
-    </>
-  )
-}
-
-function SettingRow({ title, hint, children }) {
-  return (
-    <div className="settings-row">
-      <div className="settings-row__text">
-        <span className="settings-row__title">{title}</span>
-        {hint ? <span className="settings-row__hint">{hint}</span> : null}
-      </div>
-      {children}
-    </div>
-  )
-}
-
-/**
- * One live miniature per backdrop, as a radio group. Each is the real shape
- * painted small in the current accent, held still until the pointer rests on
- * it — then it plays, so you can see how it moves before you pick it.
- */
-function BackdropPicker({ value, accent, reduced, blur, onChange }) {
-  const refs = useRef([])
-  const index = Math.max(0, BACKDROPS.findIndex((b) => b.id === value))
-
-  const onKeyDown = (e) => {
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
-    if (!step) return
-    e.preventDefault()
-    const next = (index + step + BACKDROPS.length) % BACKDROPS.length
-    onChange(BACKDROPS[next].id)
-    refs.current[next]?.focus()
-  }
-
-  return (
-    <div className="backdrop-grid" role="radiogroup" aria-label="Background" onKeyDown={onKeyDown}>
-      {BACKDROPS.map((b, i) => (
-        <BackdropTile
-          key={b.id}
-          backdrop={b}
-          accent={accent}
-          reduced={reduced}
-          blur={blur}
-          checked={i === index}
-          buttonRef={(el) => { refs.current[i] = el }}
-          onPick={() => onChange(b.id)}
-        />
+    <span className="cd-toggles" role="group" aria-label={label}>
+      {options.map(([v, text]) => (
+        <button key={String(v)} type="button" className={cx('cd-l cd-toggle', value === v && 'is-on')} aria-pressed={value === v} onClick={() => { if (value !== v) { onChange(v); buzz(4) } }}>
+          {text}
+        </button>
       ))}
-    </div>
+    </span>
   )
-}
-
-const PREVIEW_W = 320
-const PREVIEW_H = 180
-
-/* The resting miniatures. Painting all eleven in the frame Settings opened in
-   was a 200ms hitch, and even spread out the painting is most of what makes
-   opening Settings stutter: each still is a hundred-odd glowing curves in
-   Canvas 2D, and the GPU pays for every one. So a still is painted once, ever:
-   kept for the session as a bitmap, and saved in IndexedDB so the next load
-   shows the picture instead of drawing it. A saved still carries a mark of
-   the code and colours that drew it, so a changed design or accent paints
-   fresh rather than showing a stale picture. When one does need painting, it
-   is a few at a time, at most ~6ms a frame. Measured on opening Settings from
-   a fresh load: ~780ms spent in slow frames when painting, ~350ms without. */
-const stills = new Map()
-const stillQueue = []
-let stillPumping = false
-
-function pumpStills() {
-  const start = performance.now()
-  while (stillQueue.length && performance.now() - start < 6) stillQueue.shift()()
-  if (stillQueue.length) requestAnimationFrame(pumpStills)
-  else stillPumping = false
-}
-
-/** FNV-1a, as hex: a short mark that changes when its input does. */
-function fingerprint(text) {
-  let h = 0x811c9dc5
-  for (let i = 0; i < text.length; i += 1) {
-    h ^= text.charCodeAt(i)
-    h = Math.imul(h, 0x01000193)
-  }
-  return (h >>> 0).toString(16)
-}
-
-const codeMarks = new WeakMap()
-/** What would change a still's picture in the code: the painter and the design. */
-function codeMark(backdrop) {
-  let mark = codeMarks.get(backdrop)
-  if (mark === undefined) {
-    mark = fingerprint(String(paintStill) + String(backdrop.preview) + JSON.stringify(backdrop))
-    codeMarks.set(backdrop, mark)
-  }
-  return mark
-}
-
-/* Read once per accent: the tokens do not change while the page is open, and
-   reading them is a style lookup per tile otherwise. */
-const accentColours = new Map()
-function coloursFor(accent) {
-  let colours = accentColours.get(accent)
-  if (!colours) {
-    colours = readColours()
-    accentColours.set(accent, colours)
-  }
-  return colours
-}
-
-/* One record per backdrop and pixel ratio, { mark, blob }: a new accent or a
-   new build overwrites it rather than piling up beside it. Any failure here
-   (private mode, storage off, quota) just means painting, as before. */
-let stillDb = null
-const storedMarks = new Map() // slot → the mark the store holds, as far as this page knows
-function openStills() {
-  if (!stillDb) {
-    stillDb = new Promise((resolve) => {
-      try {
-        const req = indexedDB.open('casefile-stills', 1)
-        req.onupgradeneeded = () => req.result.createObjectStore('stills')
-        req.onsuccess = () => resolve(req.result)
-        req.onerror = () => resolve(null)
-        req.onblocked = () => resolve(null)
-      } catch {
-        resolve(null)
-      }
-    })
-  }
-  return stillDb
-}
-function loadSaved(slot) {
-  return openStills().then((db) => db && new Promise((resolve) => {
-    try {
-      const req = db.transaction('stills').objectStore('stills').get(slot)
-      req.onsuccess = () => resolve(req.result || null)
-      req.onerror = () => resolve(null)
-    } catch {
-      resolve(null)
-    }
-  }))
-}
-function save(slot, record) {
-  openStills().then((db) => {
-    try {
-      db?.transaction('stills', 'readwrite').objectStore('stills').put(record, slot)
-    } catch {
-      /* not kept; it will be painted again next time */
-    }
-  })
-}
-
-/** Show a backdrop's still on the canvas; returns a cancel for the effect. */
-function showStill(canvas, backdrop, accent, size) {
-  const ratio = window.devicePixelRatio || 1
-  const key = `${backdrop.id}|${accent}|${ratio}`
-  const put = (image) => {
-    canvas.width = image.width
-    canvas.height = image.height
-    canvas.getContext('2d')?.drawImage(image, 0, 0)
-  }
-  const colours = coloursFor(accent)
-  const mark = fingerprint(`${codeMark(backdrop)}|${JSON.stringify(colours)}|${size.width}x${size.height}`)
-  const slot = `${backdrop.id}|${ratio}`
-
-  const kept = stills.get(key)
-  if (kept) {
-    put(kept)
-    // Back on an accent seen earlier this session: the store may still hold
-    // the other one, so the next load would paint for nothing. Save this one.
-    if (storedMarks.get(slot) !== mark) {
-      storedMarks.set(slot, mark)
-      canvas.toBlob((blob) => { if (blob) save(slot, { mark, blob }) })
-    }
-    return undefined
-  }
-
-  let live = true
-
-  const paint = () => {
-    stillQueue.push(() => {
-      if (!live) return
-      paintStill(canvas, backdrop, colours, size)
-      createImageBitmap(canvas).then((bitmap) => stills.set(key, bitmap)).catch(() => {})
-      storedMarks.set(slot, mark)
-      canvas.toBlob((blob) => { if (blob) save(slot, { mark, blob }) })
-    })
-    if (!stillPumping) {
-      stillPumping = true
-      requestAnimationFrame(pumpStills)
-    }
-  }
-
-  loadSaved(slot)
-    .then((saved) => (saved && saved.mark === mark && saved.blob ? createImageBitmap(saved.blob) : null))
-    .catch(() => null)
-    .then((bitmap) => {
-      if (bitmap) {
-        stills.set(key, bitmap)
-        storedMarks.set(slot, mark)
-        if (live) put(bitmap)
-      } else if (live) {
-        paint()
-      }
-    })
-  return () => { live = false }
-}
-
-function BackdropTile({ backdrop, accent, reduced, blur, checked, buttonRef, onPick }) {
-  const canvasRef = useRef(null)
-  const [playing, setPlaying] = useState(false)
-
-  /* The accent lands on <html> before this re-renders, so reading the tokens
-     here picks up the new colour. */
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return undefined
-    const size = { width: PREVIEW_W, height: PREVIEW_H }
-    if (!playing || reduced) return showStill(canvas, backdrop, accent, size)
-    const colours = readColours()
-    let raf = 0
-    let last = 0
-    const t0 = performance.now()
-    const tick = (now) => {
-      raf = requestAnimationFrame(tick)
-      if (now - last < 33) return
-      last = now
-      // The same clock Streak runs on: one undulation every fifteen seconds,
-      // and the light pouring in over the first few, as it does on the dashboard.
-      const secs = (now - t0) / 1000
-      const reveal = 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, secs / 3.8))
-      paintStill(canvas, backdrop, colours, { ...size, time: 2.1 + (secs / 15) * Math.PI * 2, secs, reveal })
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [backdrop, accent, playing, reduced])
-
-  return (
-    <button
-      ref={buttonRef}
-      type="button"
-      role="radio"
-      aria-checked={checked}
-      tabIndex={checked ? 0 : -1}
-      className="backdrop-tile"
-      onClick={onPick}
-      onPointerEnter={() => setPlaying(true)}
-      onPointerLeave={() => setPlaying(false)}
-      onFocus={() => setPlaying(true)}
-      onBlur={() => setPlaying(false)}
-    >
-      <span className="backdrop-tile__view">
-        <canvas
-          ref={canvasRef}
-          className="backdrop-tile__canvas"
-          aria-hidden="true"
-          // The swatch is about a fifth of the window, so a fifth of the blur
-          // gives it the same look.
-          style={blur ? { filter: `blur(${(blur * 0.25).toFixed(2)}px)` } : undefined}
-        />
-      </span>
-      <span className="backdrop-tile__text">
-        <span className="backdrop-tile__name">{backdrop.name}</span>
-        <span className="backdrop-tile__line">{backdrop.line}</span>
-      </span>
-    </button>
-  )
-}
-
-function StatTile({ label, value, unit, sub }) {
-  return (
-    <div className="tile">
-      <span className="micro muted">{label}</span>
-      <Metric value={value} unit={unit} sub={sub} size="sm" />
-    </div>
-  )
-}
-
-/** Seconds as '42s', '17m', '3h 05m', '2d 4h'. */
-function uptimeText(seconds) {
-  const s = Math.max(0, Math.round(Number(seconds) || 0))
-  if (s < 60) return `${s}s`
-  const m = Math.floor(s / 60)
-  if (m < 60) return `${m}m`
-  const h = Math.floor(m / 60)
-  if (h < 24) return `${h}h ${String(m % 60).padStart(2, '0')}m`
-  return `${Math.floor(h / 24)}d ${h % 24}h`
 }
 
 /**
- * What Case File is using on this computer, live. Two processes make up the
- * app — the server and this browser tab — and each is measured by the only
- * party that can see it: the server reports itself, the page reports itself.
+ * Something that cannot be taken back, behind one deliberate confirm. The
+ * confirm unfolds under it, and folds away again after ten seconds of
+ * hesitation; whatever the action throws is said, not swallowed.
  */
-function MemoryCard() {
-  const { server, tab, status } = useMemoryReading()
-  const down = status === 'error' && !server
-
-  const rss = server?.server?.rss
-  const db = server?.database?.bytes
-  /* Hosted, the server is a cloud function on someone else's machine: its RAM
-     is not this computer's, so the share and the machine totals are left out
-     rather than shown as if they were. */
-  const hosted = !!server?.hosted
-  const total = hosted ? null : server?.machine?.total
-  const free = server?.machine?.free
-  const together = Number.isFinite(rss) ? rss + (Number.isFinite(tab) ? tab : 0) : null
-  const share = together !== null && total > 0 ? (together / total) * 100 : null
-
-  const serverSize = sizeOf(rss)
-  const tabSize = sizeOf(tab)
-  const togetherSize = sizeOf(together)
-  const dbSize = sizeOf(db)
-
+function Confirm({ name, act, confirmText, busyText, hint, disabled, why, onRun }) {
+  const [arm, setArm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    if (!arm) return undefined
+    const t = setTimeout(() => setArm(false), 10000)
+    return () => clearTimeout(t)
+  }, [arm])
+  const run = async () => {
+    setBusy(true)
+    setErr('')
+    try {
+      await onRun()
+      setArm(false)
+    } catch (e) {
+      setErr(e && e.message ? e.message : 'That did not work.')
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
-    <Card className="span-12">
-      <CardHead
-        className="card__head"
-        title="Memory"
-        subtitle={status === 'loading' ? 'Measuring…' : down ? 'The server did not answer' : 'Live, while this screen is open'}
-      />
-      <div className="card__body">
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-            gap: '10px',
-          }}
-        >
-          <StatTile
-            label="Server"
-            value={serverSize.value}
-            unit={serverSize.unit}
-            sub={server ? `node · up ${uptimeText(server.server.uptime)}` : 'unavailable'}
-          />
-          <StatTile
-            label="This tab"
-            value={tabSize.value}
-            unit={tabSize.unit}
-            sub={Number.isFinite(tab) ? 'JavaScript heap' : 'not reported by this browser'}
-          />
-          <StatTile
-            label="Together"
-            value={togetherSize.value}
-            unit={togetherSize.unit}
-            sub={hosted ? 'server and tab' : share === null ? 'unavailable' : `${share < 0.1 ? '<0.1' : share.toFixed(1)}% of RAM`}
-          />
-          <StatTile
-            label="Database"
-            value={dbSize.value}
-            unit={dbSize.unit}
-            sub={hosted ? 'in the cloud database' : 'on disk, not in RAM'}
-          />
+    <div className="se-item">
+      <div className="cd-k se-set">
+        <span className="cd-l">{name}</span>
+        <button type="button" className={cx('cd-l st-quiet', !arm && 'st-danger')} disabled={disabled || busy} title={disabled ? why : undefined} aria-expanded={arm} onClick={() => { setErr(''); setArm((a) => !a) }}>
+          {arm ? 'CANCEL' : act}
+        </button>
+      </div>
+      <p className="se-hint">{disabled ? why : hint}</p>
+      <Reveal open={arm}>
+        <div className="cd-k st-acts se-confirm" role="alert">
+          <button type="button" className="cd-l cd-late st-quiet" onClick={run} disabled={busy}>{busy ? busyText : confirmText}</button>
+          <button type="button" className="cd-l cd-link" onClick={() => setArm(false)}>KEEP</button>
         </div>
-        <p className="settings-row__hint" style={{ maxWidth: '72ch', marginBottom: 0 }}>
-          The server figure is everything its process holds, the same number Task Manager
-          shows for node. The tab figure is only the page&rsquo;s own JavaScript; the
-          browser&rsquo;s share of drawing it is on top, and its Task Manager
-          (Shift+Esc in Chrome) shows the whole tab.
-        </p>
-      </div>
-      <div className="card__foot">
-        <span>
-          {hosted
-            ? 'Hosted: the server runs in the cloud, so only its own process is measured.'
-            : Number.isFinite(total)
-              ? `${sizeText(total)} of RAM on this computer, ${sizeText(free)} free.`
-              : 'Machine totals unavailable.'}
-        </span>
-        <span className="dim">every {MEMORY_POLL_MS / 1000}s</span>
-      </div>
-    </Card>
+      </Reveal>
+      <Reveal open={!!err}><p className="fs-none cd-late">{err}</p></Reveal>
+    </div>
   )
 }
 
 /**
  * The class timetable: the registrar's .ics, uploaded once and kept in the
- * database, so the Calendar and the clerk read the same classes on your PC and
- * hosted. Refused by the server if the file holds no classes.
+ * database, so the Calendar and the clerk read the same classes on every
+ * device. Refused by the server if the file holds no classes.
  */
-function TimetableRow() {
-  const [info, setInfo] = useState(undefined)   // undefined: loading; null: none stored
+function Timetable() {
+  const [info, setInfo] = useState(undefined)   // undefined: reading; null: none stored
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const fileRef = useRef(null)
@@ -650,7 +257,6 @@ function TimetableRow() {
     load()
     window.dispatchEvent(new Event(TIMETABLE_CHANGED))
   }
-
   const upload = async (file) => {
     if (!file) return
     setBusy(true)
@@ -659,164 +265,61 @@ function TimetableRow() {
       await saveTimetable(await file.text(), file.name)
       changed()
     } catch (err) {
-      setError(err && err.body && err.body.error ? err.body.error : 'that file could not be read.')
+      setError(err && err.body && err.body.error ? err.body.error : 'That file could not be read.')
     } finally {
       setBusy(false)
       if (fileRef.current) fileRef.current.value = ''
     }
   }
-
-  const status = info === undefined
-    ? 'Checking…'
-    : info
-      ? `${info.name || 'Your timetable'} · updated ${new Date(info.updatedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
-      : 'Using the timetable file bundled with the app.'
-
-  return (
-    <SettingRow
-      title="Timetable"
-      hint={error ? <span style={{ color: 'var(--red)' }}>{error}</span> : `Your registrar's calendar export (.ics). ${status}`}
-    >
-      <div style={{ display: 'flex', gap: '8px' }}>
-        <input
-          ref={fileRef}
-          type="file"
-          accept=".ics,text/calendar"
-          style={{ display: 'none' }}
-          onChange={(e) => upload(e.target.files && e.target.files[0])}
-        />
-        {info ? (
-          <Pill
-            className="pill--ghost"
-            disabled={busy}
-            onClick={async () => { setBusy(true); try { await clearTimetable(); changed() } finally { setBusy(false) } }}
-          >
-            Remove
-          </Pill>
-        ) : null}
-        <Pill onClick={() => fileRef.current && fileRef.current.click()} disabled={busy}>
-          {busy ? 'Saving…' : info ? 'Replace .ics' : 'Upload .ics'}
-        </Pill>
-      </div>
-    </SettingRow>
-  )
-}
-
-/**
- * A destructive action behind one deliberate confirm step. Arms on the first
- * click, disarms itself after ten seconds of hesitation, and reports whatever
- * the action threw rather than failing silently.
- */
-function ConfirmAction({
-  label,
-  confirmLabel,
-  busyLabel,
-  onRun,
-  disabled = false,
-  disabledHint,
-}) {
-  const [armed, setArmed] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
-  const timer = useRef(null)
-  const alive = useRef(true)
-
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-      if (timer.current) clearTimeout(timer.current)
-    }
-  }, [])
-
-  const disarm = () => {
-    if (timer.current) clearTimeout(timer.current)
-    timer.current = null
-    setArmed(false)
-  }
-
-  const arm = () => {
-    setError(null)
-    setArmed(true)
-    if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(() => {
-      if (alive.current) setArmed(false)
-    }, 10000)
-  }
-
-  const run = async () => {
-    disarm()
+  const remove = async () => {
     setBusy(true)
-    setError(null)
-    try {
-      await onRun()
-      // a successful run usually reloads the page; if it did not, release.
-      if (alive.current) setBusy(false)
-    } catch (err) {
-      if (!alive.current) return
-      setBusy(false)
-      setError(err && err.message ? err.message : 'that did not work.')
-    }
+    try { await clearTimetable(); changed() } finally { setBusy(false) }
   }
 
+  const when = info?.updatedAt ? new Date(info.updatedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : ''
   return (
-    <div className="col col--tight" style={{ alignItems: 'flex-end' }}>
-      <div className="row" style={{ gap: '8px' }}>
-        {armed ? (
-          <>
-            <Pill className="pill--ghost" onClick={disarm}>
-              Cancel
-            </Pill>
-            <Pill className="pill--danger" onClick={run}>
-              {confirmLabel}
-            </Pill>
-          </>
-        ) : (
-          <Pill onClick={arm} disabled={disabled || busy}>
-            {busy ? busyLabel : label}
-          </Pill>
-        )}
+    <div className="se-item">
+      <div className="cd-k se-set">
+        <span className="cd-l">TIMETABLE</span>
+        <span className="se-acts">
+          {info ? <button type="button" className="cd-l st-quiet st-danger" disabled={busy} onClick={remove}>REMOVE</button> : null}
+          <button type="button" className="cd-l cd-link" disabled={busy} onClick={() => fileRef.current?.click()}>
+            {busy ? 'SAVING…' : info ? 'REPLACE .ICS' : 'UPLOAD .ICS'}
+          </button>
+        </span>
       </div>
-      {armed ? <span className="micro dim">this cannot be undone.</span> : null}
-      {disabled && disabledHint ? <span className="micro dim">{disabledHint}</span> : null}
-      {error ? <span className="micro hot">{error}</span> : null}
+      <p className="se-hint">
+        {info === undefined
+          ? 'Reading…'
+          : info
+            ? <><span className="se-hint__hi">{info.name || 'Your timetable'}</span>, updated {when}. The calendar and the clerk read it.</>
+            : 'Your registrar’s calendar export (.ics). Until one is uploaded, the timetable bundled with the app is used.'}
+      </p>
+      <Reveal open={!!error}><p className="fs-none cd-late">{error}</p></Reveal>
+      <input ref={fileRef} type="file" accept=".ics,text/calendar" hidden onChange={(e) => upload(e.target.files && e.target.files[0])} />
     </div>
   )
 }
 
 /* ------------------------------------------------------------------ *
- * view
+ * the screen
  * ------------------------------------------------------------------ */
 
-export function Settings({ projects, now }) {
+export function Settings({ projects, now, onGo, onOpenCase }) {
   const clock = useClock(now)
   const { data: cases, status } = useProjects(projects)
+  const unknown = status === 'error'
 
   const reducedMotion = useSetting(KEY_REDUCED_MOTION, false)
-  const parallax = useSetting(KEY_PARALLAX, true)
   const weekStart = useSetting(KEY_WEEK_START, 1)
-  /* The backdrop tiles paint in the accent, so a new theme repaints them. */
-  useSetting(KEY_THEME, '')
-  const accent = readTheme().accent
+
   const [signInRequired, setSignInRequired] = useState(false)
   useEffect(() => {
     let alive = true
     getSession().then((s) => { if (alive) setSignInRequired(!!(s && s.required)) }).catch(() => {})
     return () => { alive = false }
   }, [])
-  /* Read through readBackdrop(): a stored one since removed counts as the
-     default, which is what is actually drawn. */
-  useSetting(KEY_BACKDROP, DEFAULT_BACKDROP)
-  const backdrop = readBackdrop()
-  useSetting(KEY_BACKDROP_BLUR, '')
-  const blur = readBackdropBlur()
-  useSetting(KEY_SLAT_SHADE, '')
-  const slatShade = readSlatShade().value
-  useSetting(KEY_RADIUS, '')
-  const radius = readRadius()
-  const cardGlass = useSetting(KEY_CARD_GLASS, true)
 
-  const stats = useMemo(() => globalStats(cases, clock), [cases, clock])
   /* Asked once. The answer is a function of .env, which cannot change without
      a server restart, so there is nothing to poll for. */
   const [clerkState, setClerkState] = useState(null)
@@ -826,344 +329,250 @@ export function Settings({ projects, now }) {
     return () => { alive = false }
   }, [])
 
-  const caseCount = Array.isArray(cases) ? cases.length : 0
-  const unknown = status === 'error'
-
+  const memory = useMemoryReading()
+  const stats = useMemo(() => globalStats(cases, clock), [cases, clock])
   const supported = useMemo(() => cacheSupported(), [])
 
-  const weekItems = useMemo(
-    () => [
-      { value: 1, label: 'Monday' },
-      { value: 0, label: 'Sunday' },
-    ],
-    []
+  /* ---- the archive: a row a case, its sub-cases' entries folded into it ---- */
+  const rows = useMemo(() => {
+    const list = Array.isArray(cases) ? cases : []
+    const byId = new Map(list.map((p) => [p.id, p]))
+    const rootOf = (p) => { let r = p; const seen = new Set(); while (r && r.parentId != null && byId.has(r.parentId) && !seen.has(r.id)) { seen.add(r.id); r = byId.get(r.parentId) } return r }
+    const out = new Map()
+    for (const p of list) if (p.parentId == null || !byId.has(p.parentId)) out.set(p.id, { p, entries: [] })
+    for (const e of flattenEntries(list)) {
+      const root = rootOf(byId.get(e.projectId))
+      const row = root && out.get(root.id)
+      if (!row) continue
+      const tone = e.completed ? 'done' : statusTone(e.dueDate, clock)
+      row.entries.push({ id: `${e.isSub ? 's' : 'e'}${e.id}`, tone })
+    }
+    /* Within a row: late first, then the rest of the open, then what is closed. */
+    const rank = { overdue: 0, soon: 1, later: 2, none: 3, done: 9 }
+    for (const r of out.values()) r.entries.sort((a, b) => (rank[a.tone] ?? 3) - (rank[b.tone] ?? 3))
+    return [...out.values()]
+  }, [cases, clock])
+
+  const field = useField({ screen: 'settings', onGo })
+  const { F, L } = field
+  const FW = F.x1 - F.x0
+
+  const geo = useMemo(() => {
+    const top = F.y0 + HEAD + 14
+    const bottom = F.y1 - 18
+    const fit = Math.max(1, Math.floor((bottom - top) / 34))
+    const shown = rows.slice(0, fit)
+    const n = Math.max(1, shown.length)
+    const RH = Math.min(72, (bottom - top) / n)
+    const x0 = F.x0 + 18
+    const x1 = F.x1 - 18
+    const NAME = 20
+    const most = Math.max(1, ...shown.map((r) => r.entries.length))
+    let s = 10
+    let step = 15
+    let cols = 1
+    for (; s >= 3; s -= 1) {
+      step = s + 5
+      cols = Math.max(1, Math.floor((x1 - x0 + 4) / step))
+      if (Math.ceil(most / cols) * step <= RH - NAME - 8) break
+    }
+    s = Math.max(3, s)
+    const out = shown.map((r, i) => {
+      const y = top + i * RH
+      const room = Math.max(1, Math.floor((RH - NAME - 8) / step)) * cols
+      const cells = r.entries.slice(0, room).map((e, k) => ({ ...e, x: x0 + (k % cols) * step, y: y + NAME + Math.floor(k / cols) * step }))
+      return { ...r, y, cells }
+    })
+    return { rows: out, RH, x0, x1, s, more: rows.length - shown.length }
+  }, [rows, F.x0, F.y0, F.x1, F.y1]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const layout = useMemo(() => {
+    const lines = [{ x0: F.x0, y0: F.y0 + HEAD, x1: F.x1, y1: F.y0 + HEAD, a: 0.32, gap: 2.6 }]
+    const patches = []
+    for (const r of geo.rows) {
+      lines.push({ x0: geo.x0, y0: r.y + geo.RH - 5, x1: geo.x1, y1: r.y + geo.RH - 5, a: 0.12, gap: 4.2, key: `r${r.p.id}` })
+      for (const c of r.cells) {
+        const a = c.tone === 'done' ? 0.2 : c.tone === 'overdue' ? 1 : c.tone === 'soon' ? 0.85 : 0.66
+        patches.push({ x0: c.x, y0: c.y, x1: c.x + geo.s, y1: c.y + geo.s, a, per: Math.max(2.5, (geo.s * geo.s) / 14), cap: 18, key: c.id })
+      }
+    }
+    return roundLayout({ frame: F, lines, nodes: [], patches, glow: null })
+  }, [geo, F.x0, F.y0, F.x1, F.y1]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [hover, setHover] = useState(null)
+  const lit = geo.rows.find((r) => r.p.id === hover)
+  useLattice(field, layout, lit ? roundLayout({ x0: geo.x0 - 8, y0: lit.y - 4, x1: geo.x1 + 8, y1: lit.y + geo.RH - 8 }) : null)
+
+  /* ------------------------------ the frame ------------------------------ */
+  const frame = (
+    <div className={cx('fs-frame se-frame', hover != null && 'is-hovering')} style={{ left: F.x0, top: F.y0, width: FW, height: F.y1 - F.y0 }} data-ground="">
+      <div className="fs-frame__head">
+        <span className="cd-l cd-bright">THE ARCHIVE · {rows.length} {rows.length === 1 ? 'CASE' : 'CASES'}</span>
+        <span className="cd-l cd-dim">{unknown ? 'UNREADABLE' : `${stats.total} ${stats.total === 1 ? 'ENTRY' : 'ENTRIES'} · ${stats.open} OPEN`}</span>
+      </div>
+      {!rows.length ? <p className="cd-l cd-dim se-empty">{unknown ? 'THE SERVER DID NOT ANSWER' : 'NO CASES YET'}</p> : null}
+      {geo.rows.map((r, i) => {
+        const open = r.entries.filter((e) => e.tone !== 'done').length
+        const late = r.entries.filter((e) => e.tone === 'overdue').length
+        return (
+          <button
+            key={r.p.id}
+            type="button"
+            className={cx('se-row', hover === r.p.id && 'is-on')}
+            style={{ left: geo.x0 - F.x0 - 8, top: r.y - F.y0 - 6, width: geo.x1 - geo.x0 + 16, height: geo.RH - 4, '--i': i }}
+            onClick={() => { if (onOpenCase) { buzz(4); onOpenCase(r.p.id) } }}
+            onPointerEnter={(e) => { if (e.pointerType === 'mouse') setHover(r.p.id) }}
+            onPointerLeave={() => setHover(null)}
+            aria-label={`${r.p.name || 'Untitled case'}: ${open} open of ${r.entries.length}. Open the case.`}
+          >
+            <span className="cd-l se-row__name"><span className="cd-an__dot" style={{ background: caseColor(r.p.id) }} />{upper(r.p.name || 'Untitled')}</span>
+            <span className="cd-l se-row__n">{late ? <span className="cd-late">{late} LATE · </span> : null}{open} / {r.entries.length}</span>
+          </button>
+        )
+      })}
+      {geo.more > 0 ? <span className="cd-l cd-dim se-more">+{geo.more} MORE {geo.more === 1 ? 'CASE' : 'CASES'}</span> : null}
+    </div>
   )
 
-  return (
+  /* ------------------------------ the left column ------------------------------ */
+  const left = (
     <>
-      <div className="viewhead">
-        <div className="viewhead__left">
-          <span className="section-label">Settings</span>
-          <span className="micro dim">stored in this browser only</span>
+      <div className="cd-k cd-keys__head"><span className="cd-l cd-bright">SETTINGS</span><span className="cd-l cd-dim">THIS BROWSER</span></div>
+      <h1 className="cd-brief__hi st-title">Settings</h1>
+      <p className="cd-l fs-sub">KEPT IN THIS BROWSER. NOTHING HERE TOUCHES THE ARCHIVE.</p>
+      <div className="fs-scroll se-scroll">
+        <div className="cd-k fs-subhead"><span className="cd-l cd-bright">MOTION</span></div>
+        <div className="se-item">
+          <div className="cd-k se-set">
+            <span className="cd-l">REDUCE MOTION</span>
+            <Choice label="Reduce motion" value={!!reducedMotion} options={[[false, 'OFF'], [true, 'ON']]} onChange={(v) => writeSetting(KEY_REDUCED_MOTION, v ? true : null)} />
+          </div>
+          <p className="se-hint">On, the points hold still between screens and everything opens at once. Off follows the system&rsquo;s setting.</p>
         </div>
-        <div className="viewhead__right">
-          <span className="micro muted">Case</span>
-          <span className="micro dim">v{APP_VERSION}</span>
+
+        <div className="cd-k fs-subhead"><span className="cd-l cd-bright">CALENDAR</span></div>
+        <div className="se-item">
+          <div className="cd-k se-set">
+            <span className="cd-l">WEEK STARTS</span>
+            <Choice label="Week starts on" value={Number(weekStart) === 0 ? 0 : 1} options={[[1, 'MON'], [0, 'SUN']]} onChange={(v) => writeSetting(KEY_WEEK_START, v === 1 ? null : v)} />
+          </div>
+          <p className="se-hint">The first column of every month, and of the date picker.</p>
         </div>
-      </div>
+        <Timetable />
 
-      <div className="bento">
-        <ThemeEditor />
-
-        <Card className="span-7">
-          <CardHead
-            className="card__head"
-            title="Interface"
-            subtitle="Colour, motion and calendar preferences"
+        <div className="cd-k fs-subhead"><span className="cd-l cd-bright">MAINTENANCE</span><span className="cd-l cd-dim">THIS BROWSER ONLY</span></div>
+        <Confirm
+          name="CACHED APP"
+          act="CLEAR"
+          confirmText="CLEAR AND RELOAD"
+          busyText="CLEARING…"
+          hint="Unregisters the service worker, empties its caches and reloads. For when a build looks stale."
+          disabled={!supported}
+          why="This browser has no service worker or cache to clear."
+          onRun={async () => { await purgeAppCache(); window.location.reload() }}
+        />
+        <Confirm
+          name="PREFERENCES"
+          act="RESET"
+          confirmText="RESET EVERY SETTING"
+          busyText="RESETTING…"
+          hint="Forgets every setting here: motion follows the system again, and the week starts on Monday."
+          onRun={async () => { clearSettings(); applyPreferences() }}
+        />
+        {signInRequired ? (
+          <Confirm
+            name="THIS BROWSER"
+            act="SIGN OUT"
+            confirmText="SIGN OUT"
+            busyText="SIGNING OUT…"
+            hint="Your archive stays as it is. Signing in again brings it back."
+            onRun={async () => { await logout(); window.location.reload() }}
           />
-          <div className="card__body">
-            <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-              <SettingRow
-                title="Corner radius"
-                hint="How round the corners of cards and windows are. Square is a hard corner; Rounder is the old look."
-              >
-                <PillSelect
-                  className="island-select"
-                  align="end"
-                  options={RADII}
-                  value={radius}
-                  onChange={(next) => writeSetting(KEY_RADIUS, next === DEFAULT_RADIUS ? null : next)}
-                  label="Corner radius"
-                />
-              </SettingRow>
-
-              <SettingRow
-                title="Card backgrounds"
-                hint="The frosted glass behind each card and the to-do window. Off, each is just its contents."
-              >
-                <Toggle
-                  checked={cardGlass}
-                  onChange={(next) => writeSetting(KEY_CARD_GLASS, next ? null : false)}
-                  label={<SwitchState name="Card backgrounds" on={cardGlass} />}
-                />
-              </SettingRow>
-
-              <SettingRow
-                title="Reduce motion"
-                hint="Overrides the system setting. Kills the parallax, the ambient pulse and every transition."
-              >
-                <Toggle
-                  checked={reducedMotion}
-                  onChange={(next) => writeSetting(KEY_REDUCED_MOTION, next)}
-                  label={<SwitchState name="Reduce motion" on={reducedMotion} />}
-                />
-              </SettingRow>
-
-              <SettingRow
-                title="Pointer parallax"
-                hint={
-                  reducedMotion
-                    ? 'Held off while reduce motion is on.'
-                    : 'The case render tilts toward the pointer while it is over the card.'
-                }
-              >
-                <Toggle
-                  checked={parallax && !reducedMotion}
-                  disabled={reducedMotion}
-                  onChange={(next) => writeSetting(KEY_PARALLAX, next)}
-                  label={
-                    <SwitchState name="Pointer parallax" on={parallax && !reducedMotion} />
-                  }
-                />
-              </SettingRow>
-
-              <SettingRow
-                title="Week starts on"
-                hint="Used by the weekly table, the reporting window and the date picker."
-              >
-                <PillSelect
-                  className="island-select"
-                  align="end"
-                  options={weekItems}
-                  value={weekStart}
-                  onChange={(next) => writeSetting(KEY_WEEK_START, next)}
-                  label="Week starts on"
-                />
-              </SettingRow>
-
-              <TimetableRow />
-            </div>
-          </div>
-          <div className="card__foot">
-            <span>Changes apply immediately.</span>
-            <span className="dim">localStorage · casefile.*</span>
-          </div>
-        </Card>
-
-        <Card className="span-5">
-          <CardHead className="card__head" title="This install" subtitle="Read only" />
-          <div className="card__body">
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                gap: '10px',
-              }}
-            >
-              <StatTile label="Version" value={APP_VERSION} sub={BUILD_MODE} />
-              <StatTile label="Cases" value={unknown ? '—' : caseCount} sub="open files" />
-              <StatTile
-                label="Entries"
-                value={unknown ? '—' : stats.total}
-                sub={unknown ? 'unavailable' : `${stats.subs} sub`}
-              />
-              <StatTile
-                label="Open"
-                value={unknown ? '—' : stats.open}
-                sub={unknown ? 'unavailable' : `${stats.overdue} overdue`}
-              />
-            </div>
-          </div>
-          <div className="card__foot">
-            <span>{unknown ? 'Counts unavailable — the server did not answer.' : 'Counts include subtasks.'}</span>
-          </div>
-        </Card>
-
-        <Card className="span-12">
-          <CardHead
-            className="card__head"
-            title="Background"
-            subtitle="The light behind the glass. Rest the pointer on one to see it move."
-          />
-          <div className="card__body">
-            <BackdropPicker
-              value={backdrop}
-              accent={accent}
-              reduced={reducedMotion}
-              blur={blur}
-              onChange={(next) => writeSetting(KEY_BACKDROP, next === DEFAULT_BACKDROP ? null : next)}
-            />
-            <SettingRow
-              title="Diffusion"
-              hint="A blur laid over the background. Crisp draws every line sharp; Smoke melts it into a soft glow."
-            >
-              <PillSelect
-                className="island-select"
-                align="end"
-                options={BLURS}
-                value={blur}
-                onChange={(next) => writeSetting(KEY_BACKDROP_BLUR, next === DEFAULT_BLUR ? null : next)}
-                label="Background diffusion"
-              />
-            </SettingRow>
-            {backdrop === 'slats' ? (
-              <SettingRow
-                title="Slat shade"
-                hint="How light Undertow's slats are drawn. Grey is how it first came; Deep sinks them almost into the dark."
-              >
-                <PillSelect
-                  className="island-select"
-                  align="end"
-                  options={SLAT_SHADES}
-                  value={slatShade}
-                  onChange={(next) => writeSetting(KEY_SLAT_SHADE, next === DEFAULT_SLAT_SHADE ? null : next)}
-                  label="Undertow slat shade"
-                />
-              </SettingRow>
-            ) : null}
-          </div>
-          <div className="card__foot">
-            <span>Glass Current takes your accent colour. Reduce motion holds it still.</span>
-            <span className="dim">casefile.backdrop · casefile.backdropBlur · casefile.slatShade</span>
-          </div>
-        </Card>
-
-        <MemoryCard />
-
-        {/* ---------------------------------------------------------------
-            The clerk, and what it costs you in privacy.
-
-            This is the only feature in the app that sends anything anywhere,
-            so it gets a panel that says so in the plainest terms available —
-            what is sent, to whom, and when. It is read-only on purpose: the
-            switch for this is the API key in .env, which cannot be flipped by
-            accident from a settings screen, and which is the honest place for
-            it because the key is what actually makes the calls possible.
-            ---------------------------------------------------------------- */}
-        <Card className="span-12">
-          <CardHead
-            className="card__head"
-            title="The clerk"
-            subtitle={clerkState === null
-              ? 'Checking…'
-              : clerkState.ready
-                ? 'On duty'
-                : 'Off — no API key configured'}
-          />
-          <div className="card__body">
-            <p className="settings-row__hint" style={{ maxWidth: '72ch', marginTop: 0 }}>
-              Everything else in Case File runs on this machine against a local
-              database. The clerk does not. When you ask it something or file the
-              pad, the text involved is sent to whichever provider is
-              configured below, together with your case names, the entries in them
-              and the courses on your timetable. Nothing is sent at any other time —
-              there is no background call, no analytics and no sync. Turn it off by
-              removing the key and restarting.
-            </p>
-
-            <div className="fc-providers">
-              {(clerkState?.providers || []).map((pr) => (
-                <div key={pr.id} className={`fc-provider${pr.configured ? ' is-on' : ''}`}>
-                  <span className="status-dot" aria-hidden="true" />
-                  <span className="fc-provider__name">{pr.label}</span>
-                  <span className="fc-provider__env mono">{pr.env}</span>
-                  <span className="fc-provider__state">{pr.configured ? 'configured' : 'not set'}</span>
-                </div>
-              ))}
-            </div>
-
-            {clerkState?.ready ? (
-              <div className="fc-routing">
-                <SettingRow
-                  title="Filing"
-                  hint="The long jobs — a syllabus plus your whole archive in one call. Routed to the biggest context window available."
-                >
-                  <span className="mono dim">
-                    {clerkState.routing?.deep
-                      ? `${clerkState.routing.deep.label} · ${clerkState.routing.deep.model}`
-                      : '—'}
-                  </span>
-                </SettingRow>
-                <SettingRow
-                  title="The brief and the chat"
-                  hint="The interactive ones, where speed is most of the experience. Routed to the fastest provider you have a key for."
-                >
-                  <span className="mono dim">
-                    {clerkState.routing?.fast
-                      ? `${clerkState.routing.fast.label} · ${clerkState.routing.fast.model}`
-                      : '—'}
-                  </span>
-                </SettingRow>
-              </div>
-            ) : clerkState ? (
-              <p className="settings-row__hint" style={{ maxWidth: '72ch' }}>
-                Add <span className="mono">GEMINI_API_KEY</span> or{' '}
-                <span className="mono">GROQ_API_KEY</span> to <span className="mono">.env</span>{' '}
-                and restart the server. Both have a free tier. Set{' '}
-                <span className="mono">CLERK_PROVIDER</span> to pin every job to one of them.
-              </p>
-            ) : null}
-          </div>
-          <div className="card__foot">
-            <span>{clerkState?.ready
-              ? 'Keys are read on the server and never sent to this page.'
-              : 'With no key, the clerk never appears anywhere in the app.'}</span>
-            <span className="dim">.env</span>
-          </div>
-        </Card>
-
-        <Card className="span-12">
-          <CardHead
-            className="card__head"
-            title="Maintenance"
-            subtitle="Local state only — nothing on the server is touched"
-          />
-          <div className="card__body">
-            <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-              <SettingRow
-                title="Clear cached app"
-                hint="Unregisters the service worker, empties its caches and reloads. Use it when a build looks stale."
-              >
-                <ConfirmAction
-                  label="Clear cache"
-                  confirmLabel="Confirm reset"
-                  busyLabel="Clearing…"
-                  disabled={!supported}
-                  disabledHint="No service worker or Cache API in this browser."
-                  onRun={async () => {
-                    await purgeAppCache()
-                    if (typeof window !== 'undefined') window.location.reload()
-                  }}
-                />
-              </SettingRow>
-
-              <SettingRow
-                title="Reset preferences"
-                hint="Forgets every setting above and returns to the defaults: the Linear theme, motion follows the system, parallax on, week starts Monday."
-              >
-                <ConfirmAction
-                  label="Reset"
-                  confirmLabel="Confirm reset"
-                  busyLabel="Resetting…"
-                  onRun={async () => {
-                    clearSettings()
-                    applyPreferences()
-                  }}
-                />
-              </SettingRow>
-
-              {/* Only where there is a sign-in to leave: the hosted app. */}
-              {signInRequired ? (
-                <SettingRow
-                  title="Sign out"
-                  hint="Signs this browser out. Your archive stays as it is; signing in again brings it back."
-                >
-                  <ConfirmAction
-                    label="Sign out"
-                    confirmLabel="Confirm sign out"
-                    busyLabel="Signing out…"
-                    onRun={async () => {
-                      await logout()
-                      window.location.reload()
-                    }}
-                  />
-                </SettingRow>
-              ) : null}
-            </div>
-          </div>
-        </Card>
+        ) : null}
+        {L.portrait ? <div className="fs-portrait-right">{right(true)}</div> : null}
       </div>
     </>
+  )
+
+  /* ------------------------------ the right column ------------------------------ */
+  function right(inline = false) {
+    const { server, tab } = memory
+    const down = memory.status === 'error' && !server
+    const rss = server?.server?.rss
+    /* Hosted, the server is a cloud function on someone else's machine: its
+       RAM is not this computer's, so the share of it is left out. */
+    const hosted = !!server?.hosted
+    const total = hosted ? null : server?.machine?.total
+    const together = Number.isFinite(rss) ? rss + (Number.isFinite(tab) ? tab : 0) : null
+    const share = together !== null && total > 0 ? together / total : null
+    const pct = stats.total ? Math.round((stats.done / stats.total) * 100) : 0
+    const providers = clerkState?.providers || []
+
+    const body = (
+      <>
+        {inline ? <div className="cd-k fs-subhead"><span className="cd-l cd-bright">THIS INSTALL</span><span className="cd-l cd-dim">V{APP_VERSION}</span></div> : null}
+        <div className="cd-k"><span className="cd-l cd-dim">BUILD</span><span className="cd-l">{upper(BUILD_MODE)}</span></div>
+        <div className="cd-k"><span className="cd-l cd-dim">CASES</span><span className="cd-l">{unknown ? '—' : rows.length}</span></div>
+        <div className="cd-k"><span className="cd-l cd-dim">ENTRIES</span><span className="cd-l">{unknown ? '—' : `${stats.total}${stats.subs ? ` · ${stats.subs} SUB` : ''}`}</span></div>
+        <div className="cd-k"><span className="cd-l cd-dim">OPEN</span><span className="cd-l">{unknown ? '—' : stats.open}</span></div>
+        <div className="cd-k"><span className="cd-l cd-dim">LATE</span><span className={cx('cd-l', stats.overdue && 'cd-late')}>{unknown ? '—' : stats.overdue}</span></div>
+        <div className="cd-an__meter fs-meter" role="img" aria-label={`${stats.done} of ${stats.total} closed`}><span style={{ width: `${pct}%` }} /></div>
+        <div className="cd-k"><span className="cd-l cd-dim">CLOSED</span><span className="cd-l">{stats.done} / {stats.total} · {pct}%</span></div>
+
+        <div className="cd-k fs-subhead">
+          <span className="cd-l cd-bright">MEMORY</span>
+          <span className={cx('cd-l', down ? 'cd-late' : 'cd-dim')}>{memory.status === 'loading' ? 'MEASURING…' : down ? 'NO ANSWER' : `LIVE · EVERY ${MEMORY_POLL_MS / 1000}S`}</span>
+        </div>
+        <div className="cd-k"><span className="cd-l cd-dim">SERVER</span><span className="cd-l">{sizeText(rss)}{server ? <span className="cd-dim"> · UP {uptimeText(server.server.uptime)}</span> : null}</span></div>
+        <div className="cd-k"><span className="cd-l cd-dim">THIS TAB</span><span className="cd-l">{Number.isFinite(tab) ? sizeText(tab) : 'NOT REPORTED'}</span></div>
+        <div className="cd-k"><span className="cd-l cd-dim">TOGETHER</span><span className="cd-l">{sizeText(together)}{share !== null ? <span className="cd-dim"> · {share < 0.001 ? '<0.1' : (share * 100).toFixed(1)}% OF RAM</span> : null}</span></div>
+        <div className="cd-k"><span className="cd-l cd-dim">DATABASE</span><span className="cd-l">{sizeText(server?.database?.bytes)}<span className="cd-dim">{hosted ? ' · IN THE CLOUD' : ' · ON DISK'}</span></span></div>
+        {share !== null ? <div className="cd-an__meter fs-meter" role="img" aria-label={`${(share * 100).toFixed(1)}% of this computer's memory`}><span style={{ width: `${Math.max(0.5, share * 100)}%` }} /></div> : null}
+        <p className="se-hint se-hint--after">
+          {hosted
+            ? 'Hosted: the server runs in the cloud, so only its own process is measured.'
+            : 'The server figure is everything its process holds; the tab figure is the page’s own JavaScript, not the browser’s share of drawing it.'}
+        </p>
+
+        <div className="cd-k fs-subhead">
+          <span className="cd-l cd-bright">THE CLERK</span>
+          <span className={cx('cd-l', clerkState?.ready ? 'cd-bright' : 'cd-dim')}>{clerkState === null ? 'CHECKING…' : clerkState.ready ? 'ON DUTY' : 'OFF'}</span>
+        </div>
+        {providers.map((pr) => (
+          <div key={pr.id} className="cd-k" title={pr.env}>
+            <span className="cd-l"><span className="cd-an__dot" style={{ background: pr.configured ? 'var(--ink)' : 'transparent', boxShadow: pr.configured ? 'none' : 'inset 0 0 0 1px var(--ink-3)' }} />{upper(pr.label)}</span>
+            <span className={cx('cd-l', pr.configured ? 'cd-bright' : 'cd-dim')}>{pr.configured ? 'KEY SET' : 'NO KEY'}</span>
+          </div>
+        ))}
+        {clerkState?.ready ? (
+          <>
+            <div className="cd-k"><span className="cd-l cd-dim">FILING</span><span className="cd-l" title={clerkState.routing?.deep?.model}>{clerkState.routing?.deep ? upper(`${clerkState.routing.deep.label} · ${clerkState.routing.deep.model}`) : '—'}</span></div>
+            <div className="cd-k"><span className="cd-l cd-dim">BRIEF, CHAT</span><span className="cd-l" title={clerkState.routing?.fast?.model}>{clerkState.routing?.fast ? upper(`${clerkState.routing.fast.label} · ${clerkState.routing.fast.model}`) : '—'}</span></div>
+          </>
+        ) : clerkState ? (
+          <p className="se-hint se-hint--after">Add GEMINI_API_KEY or GROQ_API_KEY to .env and restart the server. Both have a free tier.</p>
+        ) : null}
+        <p className="se-hint se-hint--after">
+          The clerk is the one thing that sends anything anywhere. When you ask it something or file the pad, that text goes to the provider above with your case names, their entries and your timetable. Nothing is sent at any other time. Keys stay on the server.
+        </p>
+      </>
+    )
+    if (inline) return body
+    return (
+      <>
+        <div className="cd-k cd-keys__head"><span className="cd-l cd-bright">THIS INSTALL</span><span className="cd-l cd-dim">V{APP_VERSION}</span></div>
+        <div className="fs-scroll se-scroll">{body}</div>
+      </>
+    )
+  }
+
+  return (
+    <div className={`cd se ${field.cls}`} {...field.rootProps}>
+      {field.chrome}
+      {frame}
+      <section className="cd-ui cd-side fs-col" style={L.left} aria-label="Settings">{left}</section>
+      {L.right ? <section className="cd-ui cd-side fs-col" style={L.right} aria-label="This install">{right()}</section> : null}
+    </div>
   )
 }
 

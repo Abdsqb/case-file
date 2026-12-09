@@ -34,6 +34,7 @@ import { createBoard, deleteBoard, getBoards, orderBoards, saveBoard } from '../
 import { onRemoteChange, typingSomewhere } from '../lib/live.js'
 import { roundLayout, useField, useLattice } from '../ui/Field.jsx'
 import { buzz } from '../ui/ScreenRuler.jsx'
+import { Reveal } from '../ui/Points.jsx'
 
 function cx(...parts) {
   return parts.filter(Boolean).join(' ')
@@ -357,22 +358,25 @@ export default function Plan({ onGo }) {
   const left = (
     <>
       {!L.portrait ? <div className="cd-k cd-keys__head"><span className="cd-l cd-bright">PLAN</span><span className="cd-l cd-dim">{boards ? `${boards.length} ${boards.length === 1 ? 'BOARD' : 'BOARDS'}` : ''}</span></div> : null}
-      <h1 className="cd-brief__hi pl-title">{active ? active.name : boards === undefined ? 'Plan' : 'No boards yet'}</h1>
+      <h1 key={`h${active?.id ?? ''}`} className="cd-brief__hi pl-title fs-swap">{active ? active.name : boards === undefined ? 'Plan' : 'No boards yet'}</h1>
       <p className="cd-l fs-sub">
         {active
           ? <><span className="cd-bright">{n} {n === 1 ? 'STEP' : 'STEPS'}</span> · <span className={saving === 'error' ? 'cd-late' : undefined} aria-live="polite">{savedText}</span></>
           : boards === undefined ? 'READING…' : 'A BOARD IS A LINE OF STEPS, TOP TO BOTTOM, THAT CAN BRANCH LEFT OR RIGHT.'}
       </p>
 
-      {confirming && active ? (
-        <div className="pl-confirm" role="alert">
-          <p className="cd-brief__line">Delete {active.name} and its {n} {n === 1 ? 'step' : 'steps'}? This cannot be undone.</p>
-          <div className="cd-k">
-            <button type="button" className="cd-l cd-late pl-quiet" onClick={remove}>DELETE BOARD</button>
-            <button type="button" className="cd-l cd-link" onClick={() => setConfirming(false)}>KEEP</button>
+      <Reveal open={!!(confirming && active)}>
+        {active ? (
+          <div className="pl-confirm" role="alert">
+            <p className="cd-brief__line">Delete {active.name} and its {n} {n === 1 ? 'step' : 'steps'}? This cannot be undone.</p>
+            <div className="cd-k">
+              <button type="button" className="cd-l cd-late pl-quiet" onClick={remove}>DELETE BOARD</button>
+              <button type="button" className="cd-l cd-link" onClick={() => setConfirming(false)}>KEEP</button>
+            </div>
           </div>
-        </div>
-      ) : formField}
+        ) : null}
+      </Reveal>
+      <Reveal open={!!form && !(confirming && active)}>{formField}</Reveal>
 
       <div className="fs-scroll">
         <div className="fs-list">
@@ -386,7 +390,7 @@ export default function Plan({ onGo }) {
                   <span className="cd-l cd-an__n">{cardCount(b)}</span>
                 </button>
                 {on && boards.length > 1 ? (
-                  <span className="pl-board__move">
+                  <span className="pl-board__move fs-fadein">
                     <button type="button" className="cd-l pl-quiet" disabled={i === 0} onClick={() => reorder(b.id, i - 1)} aria-label="Move board up">↑</button>
                     <button type="button" className="cd-l pl-quiet" disabled={i === boards.length - 1} onClick={() => reorder(b.id, i + 1)} aria-label="Move board down">↓</button>
                   </span>
@@ -400,7 +404,7 @@ export default function Plan({ onGo }) {
           {active ? <button type="button" className="cd-l pl-quiet" onClick={startRename}>RENAME</button> : null}
           {active ? <button type="button" className="cd-l pl-quiet pl-danger" onClick={() => { setForm(null); setConfirming(true) }}>DELETE</button> : null}
         </div>
-        {error ? <p className="fs-none cd-late">{error}</p> : null}
+        <Reveal open={!!error}><p className="fs-none cd-late">{error}</p></Reveal>
         {L.portrait ? <div className="fs-portrait-right" ref={setRightEl} /> : null}
       </div>
     </>
@@ -1023,14 +1027,15 @@ function PlanCard({
         onChange={(e) => onText(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.currentTarget.blur() } }}
       />
+      <Reveal open={!!(confirming || on)}>
       {confirming ? (
-        <div className="pl-card__acts" role="alert">
+        <div key="confirm" className="pl-card__acts fs-swap" role="alert">
           <span className="cd-l cd-late">DELETE STEP?</span>
           <button type="button" className="cd-l cd-late" onClick={onDelete}>DELETE</button>
           <button type="button" className="cd-l cd-bright" onClick={onKeep}>KEEP</button>
         </div>
-      ) : on ? (
-        <div className="pl-card__acts">
+      ) : (
+        <div key="acts" className="pl-card__acts">
           <span className="pl-card__row">
             <button type="button" className="cd-l" onClick={onAddAfter}>+ BELOW</button>
             <button type="button" className="cd-l" onClick={() => onBranch('left')} aria-label="Branch to the left">← BRANCH</button>
@@ -1044,7 +1049,8 @@ function PlanCard({
             <button type="button" className="cd-l pl-danger" onClick={onDelete}>DELETE</button>
           </span>
         </div>
-      ) : null}
+      )}
+      </Reveal>
     </article>
   )
 }

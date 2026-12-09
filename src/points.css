@@ -1,0 +1,191 @@
+/* The small pieces every screen of points shares (ui/Points.jsx): what opens
+   and closes, and the pickers. Same ink and type as the screens (condense.css);
+   corners in brackets and crosshairs, lines of grain, and a settle rather than
+   a snap. */
+
+/* ------------------------------- unfolding -------------------------------- */
+
+/* Opening: the row grows to its content's height while the content drops a
+   few pixels into place and fades up. Closing is the same, quicker. */
+.rv {
+  display: grid; grid-template-rows: 0fr; opacity: 0; min-width: 0;
+  transition: grid-template-rows 0.26s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.16s ease;
+}
+.rv.is-open {
+  grid-template-rows: 1fr; opacity: 1;
+  transition: grid-template-rows 0.4s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s ease 0.04s;
+}
+.rv__in { min-height: 0; min-width: 0; overflow: hidden; }
+.rv.is-settled .rv__in { overflow: visible; }
+.rv__in > * { transform: translateY(-6px); transition: transform 0.26s cubic-bezier(0.4, 0, 0.2, 1); }
+.rv.is-open .rv__in > * { transform: none; transition: transform 0.44s cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+/* Something that arrives: up a few pixels out of nothing. */
+@keyframes fs-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+/* What a column shows, changed (another case, another day): the new one
+   settles in from a little below. */
+@keyframes fs-swap { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+/* Whatever a frame draws over its points fades in as it mounts: a mode
+   switched, a case opened. Zero specificity, so a piece with its own
+   entrance keeps it. */
+@keyframes fs-fade { from { opacity: 0; } to { opacity: 1; } }
+:where(.fs-frame) > :where(:not(.fs-frame__head)) { animation: fs-fade 0.5s ease 0.1s backwards; }
+.fs-fadein { animation: fs-fade 0.3s ease backwards; }
+.fs-rise { animation: fs-rise 0.36s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.fs-swap { animation: fs-swap 0.46s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+
+/* ------------------------------- the panel -------------------------------- */
+
+.pp {
+  --ink: #ECECE8;
+  --ink-2: rgba(236, 236, 232, 0.62);
+  --ink-3: rgba(236, 236, 232, 0.34);
+  --ink-4: rgba(236, 236, 232, 0.12);
+  --late: #FF5A4E;
+  position: absolute; z-index: 60; box-sizing: border-box;
+  padding: 12px 14px;
+  background: #09090b; border: 1px solid rgba(236, 236, 232, 0.3);
+  color: var(--ink); font-family: 'Manrope Variable', Manrope, system-ui, sans-serif; font-weight: 300;
+  opacity: 0; transform: translateY(-8px); transform-origin: 50% 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease, transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.pp.is-up { transform: translateY(8px); transform-origin: 50% 100%; }
+.pp.is-open {
+  opacity: 1; transform: none; pointer-events: auto;
+  transition: opacity 0.22s ease, transform 0.38s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* Crosshairs on two corners, as the frame has. */
+.pp::before, .pp::after {
+  content: ''; position: absolute; width: 11px; height: 11px; pointer-events: none;
+  background:
+    linear-gradient(var(--ink), var(--ink)) 50% 0 / 1px 100% no-repeat,
+    linear-gradient(var(--ink), var(--ink)) 0 50% / 100% 1px no-repeat;
+}
+.pp::before { left: -6px; top: -6px; }
+.pp::after { right: -6px; bottom: -6px; }
+.pp button { font-family: inherit; font-size: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+.pp :focus-visible { outline: 1px solid var(--ink-3) !important; outline-offset: 2px; }
+
+/* --------------------------------- a date --------------------------------- */
+
+.cd .pd-trigger {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 0 !important;
+  color: var(--ink-3); transition: color 0.15s ease;
+}
+.cd .pd-trigger.is-set { color: var(--ink); }
+.cd .pd-trigger:hover, .cd .pd-trigger.is-open { color: var(--ink); }
+.cd .pd-trigger:disabled { opacity: 0.4; cursor: default; }
+/* Nine points: a calendar, in the screens' own terms. */
+.pd-ico {
+  flex: none; width: 9px; height: 9px; opacity: 0.85;
+  background: radial-gradient(circle at 1px 1px, currentColor 0.85px, transparent 1.1px) 0 0 / 4px 4px;
+}
+
+.pd-quick { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; margin: -6px -4px 6px; }
+.pp .pd-quick .cd-toggle { padding-left: 4px !important; padding-right: 4px !important; letter-spacing: 1.1px !important; }
+.pp .pd-quick .cd-toggle::after { left: 4px; right: 4px; }
+.pd-head { display: flex; align-items: center; justify-content: space-between; margin: 0 -6px; }
+.pp .pd-nav { width: 28px; height: 24px; text-align: center; font-size: 14px !important; letter-spacing: 0 !important; color: var(--ink-2); transition: color 0.12s ease; }
+.pp .pd-nav:hover { color: var(--ink); }
+.pd-month { letter-spacing: 2.4px !important; }
+.pd-dow { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--ink-4); }
+.pd-dow span { text-align: center; color: var(--ink-3) !important; }
+
+.pd-grid { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 6px; }
+.pd-grid.is-next { animation: pd-next 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.pd-grid.is-prev { animation: pd-prev 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+@keyframes pd-next { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
+@keyframes pd-prev { from { opacity: 0; transform: translateX(-18px); } to { opacity: 1; transform: none; } }
+@keyframes pd-cell { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+.pp .pd-day {
+  position: relative; height: 32px; display: grid; grid-template-rows: 1fr 6px; justify-items: center; align-items: end;
+  padding: 0 0 3px; text-align: center; color: var(--ink-2);
+  animation: pd-cell 0.32s ease calc(var(--i) * 6ms) backwards;
+  transition: color 0.12s ease;
+}
+.pd-n { font-size: 11.5px; line-height: 14px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.pp .pd-day.is-past { color: var(--ink-3); }
+.pp .pd-day:hover, .pp .pd-day.is-sel { color: var(--ink); }
+.pp .pd-day.is-today { color: var(--ink); }
+.pd-day.is-today .pd-n { font-weight: 700; }
+/* Today: a short rule over the number. */
+.pd-day.is-today::after { content: ''; position: absolute; left: 50%; top: 4px; width: 8px; height: 1px; margin-left: -4px; background: var(--ink); }
+/* The chosen day, and the one under the pointer: brackets at the corners. */
+.pd-day::before {
+  --b: var(--ink);
+  content: ''; position: absolute; inset: 1px 3px; pointer-events: none;
+  opacity: 0; transform: scale(0.72);
+  transition: opacity 0.16s ease, transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+  background:
+    linear-gradient(var(--b), var(--b)) 0 0 / 5px 1px no-repeat,
+    linear-gradient(var(--b), var(--b)) 0 0 / 1px 5px no-repeat,
+    linear-gradient(var(--b), var(--b)) 100% 0 / 5px 1px no-repeat,
+    linear-gradient(var(--b), var(--b)) 100% 0 / 1px 5px no-repeat,
+    linear-gradient(var(--b), var(--b)) 0 100% / 5px 1px no-repeat,
+    linear-gradient(var(--b), var(--b)) 0 100% / 1px 5px no-repeat,
+    linear-gradient(var(--b), var(--b)) 100% 100% / 5px 1px no-repeat,
+    linear-gradient(var(--b), var(--b)) 100% 100% / 1px 5px no-repeat;
+}
+.pd-day:hover::before { opacity: 0.4; transform: none; }
+.pd-day.is-sel::before { opacity: 1; transform: none; }
+/* What is already due that day: a point an entry, up to four. */
+.pd-load {
+  width: calc(var(--n) * 4px - 2px); height: 2px; align-self: start;
+  background: radial-gradient(circle at 1px 1px, var(--ink-2) 0.9px, transparent 1.15px) 0 0 / 4px 2px repeat-x;
+}
+.pd-day.is-sel .pd-load { background-image: radial-gradient(circle at 1px 1px, var(--ink) 0.9px, transparent 1.15px); }
+.pd-foot {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  margin-top: 8px; padding-top: 9px; border-top: 1px solid var(--ink-4);
+}
+.pp .pd-clear { color: var(--ink-3); padding: 4px 0; transition: color 0.12s ease; }
+.pp .pd-clear:hover { color: var(--late); }
+
+/* ------------------------------ from a list ------------------------------- */
+
+.cd .ps-trigger {
+  display: inline-flex; align-items: center; gap: 9px; max-width: 100%; padding: 6px 0 !important;
+  color: var(--ink-2); transition: color 0.15s ease;
+}
+.cd .ps-trigger.is-menu { color: var(--ink-3); }
+.cd .ps-trigger:hover, .cd .ps-trigger.is-open { color: var(--ink); }
+.cd .ps-trigger:disabled { opacity: 0.4; cursor: default; }
+.ps-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cd .ps-caret {
+  flex: none; width: 5px; height: 5px; margin-top: -3px;
+  border: 0 !important; border-image: none !important;
+  box-shadow: 1px 1px 0 0 currentColor; transform: rotate(45deg);
+  transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1), margin 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.cd .ps-trigger.is-open .ps-caret { transform: rotate(225deg); margin-top: 3px; }
+
+.pp--list { padding: 6px 14px; }
+.ps-list { display: grid; max-height: 300px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none; }
+.ps-list::-webkit-scrollbar { display: none; }
+.pp .ps-opt {
+  display: grid; grid-template-columns: 5px minmax(0, 1fr) auto; gap: 10px; align-items: center;
+  width: 100%; padding: 8px 0; border-bottom: 1px solid var(--ink-4);
+  animation: pd-cell 0.3s ease calc(var(--i) * 16ms) backwards;
+}
+.pp .ps-opt:last-child { border-bottom: 0; }
+.ps-label { min-width: 0; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color 0.12s ease, transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.ps-opt:hover .ps-label, .ps-opt:focus-visible .ps-label { color: var(--ink); transform: translateX(2px); }
+.ps-opt.is-on .ps-label { color: var(--ink); }
+.ps-opt.is-group .ps-label { font-weight: 600; }
+.ps-mark { width: 5px; height: 5px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--ink-4); transition: background 0.15s ease, box-shadow 0.15s ease; }
+.ps-opt:hover .ps-mark { box-shadow: inset 0 0 0 1px var(--ink-2); }
+.ps-opt.is-on .ps-mark { background: var(--ink); box-shadow: none; }
+.ps-mark.is-dot { box-shadow: none; }
+.ps-hint { color: var(--ink-3) !important; }
+
+/* Held still: everything above arrives and leaves at once. */
+html.motion-reduced .rv, html.motion-reduced .rv__in > *, html.motion-reduced .pp,
+html.motion-reduced .pd-day::before, html.motion-reduced .ps-caret { transition: none !important; }
+html.motion-reduced .fs-rise, html.motion-reduced .fs-fadein, html.motion-reduced .fs-swap, html.motion-reduced .fs-frame > *, html.motion-reduced .pd-grid,
+html.motion-reduced .pd-day, html.motion-reduced .ps-opt { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .rv, .rv__in > *, .pp, .pd-day::before, .ps-caret { transition: none !important; }
+  .fs-rise, .fs-fadein, .fs-swap, .fs-frame > *, .pd-grid, .pd-day, .ps-opt { animation: none !important; }
+}

@@ -29,6 +29,7 @@ import { toggleToday, useToday } from '../lib/today.js'
 import { caseStats, dayDiff, globalStats, recommendations, statusTone, urgencyTone } from '../lib/metrics.js'
 import { roundLayout, useField, useLattice } from '../ui/Field.jsx'
 import { buzz } from '../ui/ScreenRuler.jsx'
+import { PointDate, PointSelect, Reveal } from '../ui/Points.jsx'
 
 // The key for "no folder": the unfiled cases, shown as a group of their own.
 const LOOSE = '__unfiled'
@@ -577,6 +578,18 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
 
   const disabled = busy > 0
   const today = useToday()
+  /* How much is already due on each day, across every case: the date picker
+     draws it under each day, so a date can be put where there is room. */
+  const dueMarks = useMemo(() => {
+    const m = new Map()
+    for (const p of projects || []) for (const t of p.tasks || []) for (const e of [t, ...(t.subtasks || [])]) {
+      const ms = e.completed ? null : toMs(e.dueDate)
+      if (ms === null) continue
+      const k = isoOf(ms)
+      m.set(k, (m.get(k) || 0) + 1)
+    }
+    return m
+  }, [projects])
 
   /* ------------------------------ the frame ------------------------------ */
   const FW = F.x1 - F.x0
@@ -600,7 +613,7 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
       </div>
       {!activeCase ? (
         <button type="button" className="cd-l cd-link st-start" onClick={() => setCaseForm({ mode: 'new', id: null, value: '', folderId: null })}>NEW CASE</button>
-      ) : geo.marks.map((m) => {
+      ) : geo.marks.map((m, mi) => {
         const on = m.n.id === litId
         const name = on || showName
         const late = m.n.tone === 'overdue'
@@ -611,7 +624,7 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
             key={m.n.id}
             type="button"
             className={cx('cf-node', `is-${m.n.kind}`, `is-${m.n.tone}`, on && 'is-on', !name && 'is-quiet')}
-            style={{ left: m.x - F.x0 - m.k / 2 - 4, top: m.y - F.y0 - 22, width: geo.labelW + m.k + 14 }}
+            style={{ left: m.x - F.x0 - m.k / 2 - 4, top: m.y - F.y0 - 22, width: geo.labelW + m.k + 14, '--i': Math.min(mi, 24) }}
             onClick={() => pickNode(m)}
             onPointerEnter={(e) => { if (e.pointerType === 'mouse') setHover(m.n.id) }}
             onPointerLeave={() => setHover(null)}
@@ -634,7 +647,7 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
         <span className="cd-l cd-bright">CASE FILES</span>
         <span className={cx('cd-l', disabled ? 'cd-dim' : 'cd-dim')} aria-live="polite">{disabled ? 'SAVING…' : activeCase ? `${entryStats.total} LOGGED` : ''}</span>
       </div>
-      <h1 className="cd-brief__hi st-title">{caseName}</h1>
+      <h1 key={`h${activeId}`} className="cd-brief__hi st-title fs-swap">{caseName}</h1>
       <p className="cd-l fs-sub">
         {activeCase ? (
           <>
@@ -646,12 +659,14 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
         ) : 'MAKE A CASE AND ITS ENTRIES, DATES AND SHAPE SHOW HERE.'}
       </p>
 
-      {error ? (
-        <div className="cd-k st-acts cf-error" role="alert">
-          <span className="cd-l cd-late">{upper(error)}</span>
-          <button type="button" className="cd-l st-quiet" onClick={() => setError(null)}>DISMISS</button>
-        </div>
-      ) : null}
+      <Reveal open={!!error}>
+        {error ? (
+          <div className="cd-k st-acts cf-error" role="alert">
+            <span className="cd-l cd-late">{upper(error)}</span>
+            <button type="button" className="cd-l st-quiet" onClick={() => setError(null)}>DISMISS</button>
+          </div>
+        ) : null}
+      </Reveal>
 
       {activeCase ? (
         <>
@@ -664,7 +679,7 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
               ))}
             </div>
           ) : null}
-          <Composer key={`${activeId}-${entryProject?.id}`} disabled={disabled} onCreate={createEntry} />
+          <Composer key={`${activeId}-${entryProject?.id}`} disabled={disabled} onCreate={createEntry} marks={dueMarks} />
           <div className="cf-filters">
             <span className="cd-toggles">
               {FILTERS.map(([v, label]) => (
@@ -678,7 +693,7 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
         </>
       ) : null}
 
-      <div className="fs-scroll cf-list">
+      <div key={`l${activeId}-${subScope ?? ''}-${filter}-${sort}`} className="fs-scroll cf-list fs-swap">
         {activeCase && !rows.length ? (
           <p className="fs-none">{filter === 'all' ? 'No entries in this case yet. Log the first one above.' : 'Nothing matches this filter.'}</p>
         ) : null}
@@ -699,6 +714,7 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
               onAddSub={() => setSubComposer(task.id)}
               fileTargets={subs.length ? null : fileTargetsFor(task.id)}
               onFile={(to) => nestTask(task.id, to)}
+              marks={dueMarks}
             />
             {subs.map(({ sub }) => (
               <EntryRow
@@ -717,11 +733,12 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
                 fileTargets={fileTargetsFor(sub.id, task.id)}
                 onFile={(to) => nestTask(sub.id, to)}
                 onLift={() => liftTask(sub.id)}
+                marks={dueMarks}
               />
             ))}
-            {subComposer === task.id ? (
+            <Reveal open={subComposer === task.id}>
               <SubComposer disabled={disabled} onCreate={(title) => createSub(task.id, title)} onCancel={() => setSubComposer(null)} />
-            ) : null}
+            </Reveal>
           </Fragment>
         ))}
         {L.portrait && right(true)}
@@ -746,21 +763,25 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
                 <span className="cd-l cd-dim">{g.items.length}</span>
               </button>
             ) : null}
-            {selFolder && g.folder?.id === selFolder.id ? (
-              <div className="cd-k st-acts">
-                <button type="button" className="cd-l st-quiet" onClick={() => { setFolderConfirm(null); setFolderForm({ mode: 'rename', id: selFolder.id, value: selFolder.name }) }}>RENAME</button>
-                <button type="button" className="cd-l st-quiet st-danger" onClick={() => { setFolderForm(null); setFolderConfirm(selFolder.id) }}>DELETE FOLDER</button>
-              </div>
-            ) : null}
-            {folderConfirm && g.folder?.id === folderConfirm ? (
-              <div className="st-confirm" role="alert">
-                <p className="cd-brief__line">Delete the folder {g.folder.name}? Its {g.items.length} {g.items.length === 1 ? 'case stays' : 'cases stay'}, out of any folder.</p>
+            <Reveal open={!!(selFolder && g.folder?.id === selFolder.id)}>
+              {selFolder && g.folder?.id === selFolder.id ? (
                 <div className="cd-k st-acts">
-                  <button type="button" className="cd-l cd-late st-quiet" onClick={deleteFolder} disabled={disabled}>DELETE FOLDER</button>
-                  <button type="button" className="cd-l cd-link" onClick={() => setFolderConfirm(null)}>KEEP</button>
+                  <button type="button" className="cd-l st-quiet" onClick={() => { setFolderConfirm(null); setFolderForm({ mode: 'rename', id: selFolder.id, value: selFolder.name }) }}>RENAME</button>
+                  <button type="button" className="cd-l st-quiet st-danger" onClick={() => { setFolderForm(null); setFolderConfirm(selFolder.id) }}>DELETE FOLDER</button>
                 </div>
-              </div>
-            ) : null}
+              ) : null}
+            </Reveal>
+            <Reveal open={!!(folderConfirm && g.folder?.id === folderConfirm)}>
+              {folderConfirm && g.folder?.id === folderConfirm ? (
+                <div className="st-confirm" role="alert">
+                  <p className="cd-brief__line">Delete the folder {g.folder.name}? Its {g.items.length} {g.items.length === 1 ? 'case stays' : 'cases stay'}, out of any folder.</p>
+                  <div className="cd-k st-acts">
+                    <button type="button" className="cd-l cd-late st-quiet" onClick={deleteFolder} disabled={disabled}>DELETE FOLDER</button>
+                    <button type="button" className="cd-l cd-link" onClick={() => setFolderConfirm(null)}>KEEP</button>
+                  </div>
+                </div>
+              ) : null}
+            </Reveal>
             <div className="fs-list">
               {g.items.length ? g.items.map(({ project }) => {
                 const on = project.id === activeId
@@ -781,30 +802,34 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
           <button type="button" className="cd-l cd-link" onClick={() => { setCaseConfirm(null); setCaseForm({ mode: 'new', id: null, value: '', folderId: folderSel || (activeCase?.folderId ?? null) }) }}>NEW CASE</button>
           <button type="button" className="cd-l st-quiet" onClick={() => { setFolderConfirm(null); setFolderForm({ mode: 'new', id: null, value: '' }) }}>NEW FOLDER</button>
         </div>
-        {folderForm ? (
-          <NameForm
-            tag={folderForm.mode === 'rename' ? 'RENAME' : 'FOLDER'}
-            value={folderForm.value}
-            placeholder={folderForm.mode === 'rename' ? 'folder name' : 'e.g. University'}
-            yes={folderForm.mode === 'rename' ? 'SAVE' : 'CREATE'}
-            disabled={disabled}
-            onChange={(v) => setFolderForm((f) => (f ? { ...f, value: v } : f))}
-            onSubmit={submitFolderForm}
-            onCancel={() => setFolderForm(null)}
-          />
-        ) : null}
-        {caseForm ? (
-          <NameForm
-            tag={caseForm.mode === 'rename' ? 'RENAME' : caseForm.mode === 'sub' ? 'SUB-CASE' : 'CASE'}
-            value={caseForm.value}
-            placeholder="case name"
-            yes={caseForm.mode === 'rename' ? 'SAVE' : 'CREATE'}
-            disabled={disabled}
-            onChange={(v) => setCaseForm((f) => (f ? { ...f, value: v } : f))}
-            onSubmit={submitCaseForm}
-            onCancel={() => setCaseForm(null)}
-          />
-        ) : null}
+        <Reveal open={!!folderForm}>
+          {folderForm ? (
+            <NameForm
+              tag={folderForm.mode === 'rename' ? 'RENAME' : 'FOLDER'}
+              value={folderForm.value}
+              placeholder={folderForm.mode === 'rename' ? 'folder name' : 'e.g. University'}
+              yes={folderForm.mode === 'rename' ? 'SAVE' : 'CREATE'}
+              disabled={disabled}
+              onChange={(v) => setFolderForm((f) => (f ? { ...f, value: v } : f))}
+              onSubmit={submitFolderForm}
+              onCancel={() => setFolderForm(null)}
+            />
+          ) : null}
+        </Reveal>
+        <Reveal open={!!caseForm}>
+          {caseForm ? (
+            <NameForm
+              tag={caseForm.mode === 'rename' ? 'RENAME' : caseForm.mode === 'sub' ? 'SUB-CASE' : 'CASE'}
+              value={caseForm.value}
+              placeholder="case name"
+              yes={caseForm.mode === 'rename' ? 'SAVE' : 'CREATE'}
+              disabled={disabled}
+              onChange={(v) => setCaseForm((f) => (f ? { ...f, value: v } : f))}
+              onSubmit={submitCaseForm}
+              onCancel={() => setCaseForm(null)}
+            />
+          ) : null}
+        </Reveal>
 
         {activeCase ? (
           <>
@@ -821,25 +846,28 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
             </div>
             {folders.length ? (
               <div className="cd-k st-acts">
-                <select
-                  className="cd-l st-sel st-sel--add"
-                  value=""
-                  aria-label="Move the case to a folder"
-                  onChange={(e) => { const v = e.target.value; if (v) fileCase(activeCase.id, v === LOOSE ? null : folders.find((f) => String(f.id) === v)?.id ?? v) }}
-                >
-                  <option value="">{activeCase.folderId ? `IN ${upper(folders.find((f) => f.id === activeCase.folderId)?.name)} · MOVE TO…` : 'MOVE TO A FOLDER…'}</option>
-                  {folders.filter((f) => f.id !== (activeCase.folderId ?? null)).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-                  {activeCase.folderId ? <option value={LOOSE}>Out of its folder</option> : null}
-                </select>
+                <PointSelect
+                  menu
+                  label="Move the case to a folder"
+                  placeholder={activeCase.folderId ? `IN ${upper(folders.find((f) => f.id === activeCase.folderId)?.name)} · MOVE TO…` : 'MOVE TO A FOLDER…'}
+                  options={[
+                    ...folders.filter((f) => f.id !== (activeCase.folderId ?? null)).map((f) => ({ value: f.id, label: f.name })),
+                    ...(activeCase.folderId ? [{ value: LOOSE, label: 'Out of its folder' }] : []),
+                  ]}
+                  onChange={(v) => fileCase(activeCase.id, v === LOOSE ? null : v)}
+                />
               </div>
             ) : null}
-            {scopeCase ? (
-              <div className="cd-k st-acts">
-                <span className="cd-l cd-dim">{upper(scopeCase.name || 'sub-case')}</span>
-                <button type="button" className="cd-l st-quiet" onClick={() => { setCaseConfirm(null); setCaseForm({ mode: 'rename', id: scopeCase.id, value: scopeCase.name || '' }) }}>RENAME</button>
-                <button type="button" className="cd-l st-quiet st-danger" onClick={() => { setCaseForm(null); setCaseConfirm(scopeCase.id) }}>DELETE</button>
-              </div>
-            ) : null}
+            <Reveal open={!!scopeCase}>
+              {scopeCase ? (
+                <div className="cd-k st-acts">
+                  <span className="cd-l cd-dim">{upper(scopeCase.name || 'sub-case')}</span>
+                  <button type="button" className="cd-l st-quiet" onClick={() => { setCaseConfirm(null); setCaseForm({ mode: 'rename', id: scopeCase.id, value: scopeCase.name || '' }) }}>RENAME</button>
+                  <button type="button" className="cd-l st-quiet st-danger" onClick={() => { setCaseForm(null); setCaseConfirm(scopeCase.id) }}>DELETE</button>
+                </div>
+              ) : null}
+            </Reveal>
+            <Reveal open={!!confirmTarget}>
             {confirmTarget ? (
               <div className="st-confirm" role="alert">
                 <p className="cd-brief__line">
@@ -856,6 +884,7 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
                 </div>
               </div>
             ) : null}
+            </Reveal>
 
             <div className="cd-an__meter fs-meter" role="img" aria-label={`${stats.done} of ${stats.total} closed`}><span style={{ width: `${pct}%` }} /></div>
             <div className="cd-k"><span className="cd-l cd-dim">CLOSED</span><span className="cd-l">{stats.done} / {stats.total} · {pct}%</span></div>
@@ -892,7 +921,7 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
 
 /* Logs an entry. Local state, so typing does not re-render the list. The date
    and the priority show once there is something to give them to. */
-function Composer({ disabled, onCreate }) {
+function Composer({ disabled, onCreate, marks }) {
   const [title, setTitle] = useState('')
   const [priority, setPriority] = useState('normal')
   const [due, setDue] = useState(null)
@@ -916,19 +945,19 @@ function Composer({ disabled, onCreate }) {
           enterKeyHint="done"
         />
       </label>
-      {title.trim() ? (
+      <Reveal open={!!title.trim()}>
         <div className="cf-opts">
-          <label className="cf-opt">
+          <span className="cf-opt">
             <span className="cd-l cd-dim">DUE</span>
-            <input type="date" className="cd-l cf-date" value={isoOf(due)} onChange={(e) => setDue(fromIso(e.target.value))} aria-label="Due date for the new entry" />
-          </label>
+            <PointDate value={isoOf(due)} onChange={(iso) => setDue(fromIso(iso))} label="Due date for the new entry" marks={marks} />
+          </span>
           <span className="cd-toggles">
             {PRIORITIES.map((p) => (
               <button key={p} type="button" className={cx('cd-l cd-toggle', priority === p && 'is-on')} aria-pressed={priority === p} onClick={() => setPriority(p)}>{upper(p)}</button>
             ))}
           </span>
         </div>
-      ) : null}
+      </Reveal>
     </form>
   )
 }
@@ -984,7 +1013,7 @@ function NameForm({ tag, value, placeholder, yes, disabled, onChange, onSubmit, 
 
 /* One entry: a dot, its title, how it stands and when. Picked, it opens into
    everything that can be done to it. */
-function EntryRow({ entry, now, isSub = false, inheritedDue = null, from = null, subCount = 0, sel, onSel, onToday, disabled, rowRef, onPatch, onDelete, onAddSub, fileTargets, onFile, onLift }) {
+function EntryRow({ entry, now, isSub = false, inheritedDue = null, from = null, subCount = 0, sel, onSel, onToday, disabled, rowRef, onPatch, onDelete, onAddSub, fileTargets, onFile, onLift, marks }) {
   const [draft, setDraft] = useState(entry.title || '')
   const [arm, setArm] = useState(false)
   useEffect(() => { setDraft(entry.title || '') }, [entry.title, sel])
@@ -1025,7 +1054,7 @@ function EntryRow({ entry, now, isSub = false, inheritedDue = null, from = null,
         </span>
         <span className={cx('cd-l cf-when', w.tone === 'late' && 'cd-late', w.tone === 'soon' && 'cd-bright')}>{w.text}</span>
       </button>
-      {sel ? (
+      <Reveal open={sel}>
         <div className="cf-acts">
           <input
             className="st-in"
@@ -1048,10 +1077,10 @@ function EntryRow({ entry, now, isSub = false, inheritedDue = null, from = null,
             <button type="button" className={cx('cd-l st-quiet st-danger', arm && 'cd-late')} disabled={disabled} onClick={() => (arm ? onDelete() : setArm(true))}>{arm ? 'CONFIRM DELETE' : 'DELETE'}</button>
           </div>
           <div className="cf-acts__row">
-            <label className="cf-opt">
+            <span className="cf-opt">
               <span className="cd-l cd-dim">DUE</span>
-              <input type="date" className="cd-l cf-date" value={isoOf(ownDue)} disabled={disabled} onChange={(e) => onPatch({ dueDate: fromIso(e.target.value) })} aria-label="Due date" />
-            </label>
+              <PointDate value={isoOf(ownDue)} disabled={disabled} onChange={(iso) => onPatch({ dueDate: fromIso(iso) })} label="Due date" empty={due !== null ? 'FROM ITS ENTRY' : 'NO DATE'} marks={marks} />
+            </span>
             {ownDue !== null ? <button type="button" className="cd-l st-quiet" disabled={disabled} onClick={() => onPatch({ dueDate: null })}>CLEAR</button> : null}
           </div>
           <div className="cf-acts__row">
@@ -1065,21 +1094,20 @@ function EntryRow({ entry, now, isSub = false, inheritedDue = null, from = null,
             <div className="cf-acts__row">
               {isSub ? <button type="button" className="cd-l st-quiet" disabled={disabled} onClick={onLift}>MAKE IT AN ENTRY</button> : null}
               {fileTargets?.length ? (
-                <select
-                  className="cd-l st-sel st-sel--add"
-                  value=""
+                <PointSelect
+                  menu
                   disabled={disabled}
-                  aria-label={isSub ? 'Move it under another entry' : 'File it under another entry'}
-                  onChange={(e) => { const t = fileTargets.find((x) => String(x.id) === e.target.value); if (t) onFile(t.id) }}
-                >
-                  <option value="">{isSub ? 'MOVE UNDER…' : 'FILE UNDER…'}</option>
-                  {fileTargets.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
-                </select>
+                  label={isSub ? 'Move it under another entry' : 'File it under another entry'}
+                  placeholder={isSub ? 'MOVE UNDER…' : 'FILE UNDER…'}
+                  options={fileTargets.map((t) => ({ value: t.id, label: t.title }))}
+                  onChange={(id) => onFile(id)}
+                  width={260}
+                />
               ) : null}
             </div>
           ) : null}
         </div>
-      ) : null}
+      </Reveal>
     </div>
   )
 }

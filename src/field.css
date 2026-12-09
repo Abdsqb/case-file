@@ -9,7 +9,10 @@
 .cd .fs-col { display: flex; flex-direction: column; overflow: hidden; }
 .fs-col .cd-brief__hi { margin-top: 18px; }
 .fs-sub { margin: 8px 0 0; white-space: normal !important; }
-.fs-scroll { flex: 1 1 auto; min-height: 0; margin-top: 18px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none; }
+/* The toggles hang 6px past the column's edge so their text lines up with it;
+   the scroll area takes those 6px in (padding out, margin back), or moving
+   the focus would scroll the column sideways. */
+.fs-scroll { flex: 1 1 auto; min-height: 0; margin-top: 18px; margin-right: -6px; padding-right: 6px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none; }
 .fs-scroll::-webkit-scrollbar { display: none; }
 .fs-none { margin: 10px 0 0; font-size: 12px; line-height: 18px; color: var(--ink-3); }
 .fs-subhead { margin-top: 22px; }
@@ -86,7 +89,7 @@ a.fs-wire__row:hover .fs-wire__t { color: var(--ink); }
 }
 .cd .pl-card__text:focus, .cd .pl-card__text:focus-visible { outline: none !important; }
 .pl-card__text::placeholder { color: var(--ink-3); }
-.pl-card__acts { display: grid; gap: 0; padding-top: 6px; border-top: 1px solid var(--ink-4); animation: cd-in 0.25s ease both; }
+.pl-card__acts { display: grid; gap: 0; padding-top: 6px; border-top: 1px solid var(--ink-4); }
 .cd .pl-card__acts button { color: var(--ink-3); padding: 5px 0; transition: color 0.12s ease; }
 .cd .pl-card__acts button:hover { color: var(--ink); }
 .cd .pl-card__acts button:disabled { opacity: 0.3; cursor: default; }
@@ -110,7 +113,7 @@ a.fs-wire__row:hover .fs-wire__t { color: var(--ink); }
 
 /* The boards. */
 .pl-title { overflow-wrap: anywhere; }
-.cd .pl-form { position: static; margin-top: 18px; animation: cd-in 0.3s ease both; }
+.cd .pl-form { position: static; margin-top: 18px; animation: none; }
 .pl-confirm { display: grid; gap: 6px; margin-top: 16px; }
 .pl-board { position: relative; }
 .pl-board__move { position: absolute; right: 26px; top: 50%; transform: translateY(-50%); display: flex; }
@@ -257,6 +260,8 @@ a.fs-wire__row:hover .fs-wire__t { color: var(--ink); }
   position: absolute; z-index: 1; display: grid; align-content: start; gap: 7px; height: 44px;
   padding: 5px 0 0 !important; text-align: left; background: none;
   transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.25s ease;
+  /* A case opened: its steps rise in, left to right, as the points gather. */
+  animation: fs-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) calc(var(--i, 0) * 24ms + 120ms) backwards;
 }
 .cf-node__t {
   font-size: 12px; line-height: 14px; color: var(--ink-2);
@@ -292,16 +297,12 @@ a.fs-wire__row:hover .fs-wire__t { color: var(--ink); }
 .cf-dot.is-soon { background: var(--ink-2); box-shadow: none; }
 .cf-dot.is-done { box-shadow: inset 0 0 0 1px var(--ink-4); }
 .cf-when { padding-top: 3px; white-space: nowrap; }
-.cf-acts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 0 0 12px 17px; animation: cd-in 0.2s ease both; }
+.cf-acts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 0 0 12px 17px; }
 .cf-row.is-sub .cf-acts { padding-left: 33px; }
 .cf-acts__row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 28px; }
 .cf-acts__row .cd-toggles { margin-left: -6px; }
 .cd .st-quiet.is-lit { color: var(--ink); }
 .cf-opt { display: inline-flex; align-items: center; gap: 10px; }
-.cd .cf-date {
-  padding: 3px 0 !important; border: 0; border-radius: 0; background: transparent; color: var(--ink);
-  color-scheme: dark; outline: none; user-select: text; -webkit-user-select: text;
-}
 .cd .cf-write { position: static; margin-top: 16px; gap: 6px; animation: none; }
 .cd .cf-write.is-sub { margin: 4px 0 10px 16px; }
 .cf-opts { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 2px 12px; }
@@ -315,3 +316,30 @@ a.fs-wire__row:hover .fs-wire__t { color: var(--ink); }
 .cd .cf-folder:disabled { cursor: default; opacity: 1; }
 .cf-folder.is-on .cd-bright { text-decoration: underline; text-underline-offset: 4px; }
 .cf-tip { margin-top: 14px !important; }
+
+/* -------------------------------- settings -------------------------------- */
+
+/* The archive: a row a case, named over its patches of points. */
+.cd .se-row {
+  position: absolute; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+  padding: 0 8px !important; background: none; text-align: left;
+  transition: opacity 0.25s ease;
+  animation: fs-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) calc(var(--i, 0) * 50ms + 150ms) backwards;
+}
+.cd .se-row__name { display: inline-flex; align-items: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); transition: color 0.15s ease; }
+.cd .se-row__n { flex: none; color: var(--ink-3); transition: color 0.15s ease; }
+.cd .se-row__name .cd-an__dot, .se .cd-k .cd-an__dot { flex: none; display: inline-block; margin-right: 9px; vertical-align: 1px; }
+.se-row:hover .se-row__name, .se-row.is-on .se-row__name { color: var(--ink); }
+.se-row:hover .se-row__n, .se-row.is-on .se-row__n { color: var(--ink-2); }
+.se-frame.is-hovering .se-row:not(.is-on) { opacity: 0.45; }
+.se-empty, .se-more { position: absolute; left: 18px; bottom: 16px; }
+
+/* The columns: a setting on a line, what it does under it. */
+.cd-k.se-set { min-height: 30px; align-items: center; }
+.se-acts { display: inline-flex; gap: 16px; }
+.se-hint { margin: 4px 0 6px; max-width: 46ch; font-size: 11.5px; line-height: 17px; font-weight: 400; color: var(--ink-3); }
+.se-hint__hi { color: var(--ink-2); }
+.se-hint--after { margin-top: 10px; }
+.cd-k.se-confirm { margin-top: 2px; padding-bottom: 8px; }
+.se-scroll { padding-bottom: 24px; }
+html.motion-reduced .cd .se-row { animation: none; }

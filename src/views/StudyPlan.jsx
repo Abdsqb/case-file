@@ -25,6 +25,7 @@ import { clearStudyPlan, getStudyPlan, saveStudyPlan } from '../lib/api.js'
 import { onRemoteChange } from '../lib/live.js'
 import { roundLayout, useField, useLattice } from '../ui/Field.jsx'
 import { buzz } from '../ui/ScreenRuler.jsx'
+import { PointSelect, Reveal } from '../ui/Points.jsx'
 
 function cx(...parts) {
   return parts.filter(Boolean).join(' ')
@@ -45,6 +46,9 @@ const WEEK = [
 /* NYU's scale. P, W and I carry no grade points. */
 const POINTS = { A: 4, 'A-': 3.667, 'B+': 3.333, B: 3, 'B-': 2.667, 'C+': 2.333, C: 2, 'C-': 1.667, 'D+': 1.333, D: 1, F: 0 }
 const GRADE_OPTIONS = [{ value: 'none', label: '—' }, ...['A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D+', 'D', 'F', 'P', 'W', 'I'].map((g) => ({ value: g, label: g }))]
+/* The grade picker shows what each grade is worth. */
+const GRADE_WORD = { none: 'NO GRADE', P: 'PASS', W: 'WITHDREW', I: 'INCOMPLETE' }
+const GRADE_HINTED = GRADE_OPTIONS.map((o) => ({ ...o, hint: o.value in POINTS ? POINTS[o.value].toFixed(2) : GRADE_WORD[o.value] }))
 const EARNS_NOTHING = new Set(['F', 'W', 'I'])
 const STATUS_OPTIONS = [
   { value: 'done', label: 'Done' },
@@ -836,15 +840,17 @@ export default function StudyPlan({ now, onGo }) {
     return out
   }, [plan])
 
-  const confirmRow = (key, text, yes, onYes) => (confirming === key ? (
-    <div className="st-confirm" role="alert">
-      <p className="cd-brief__line">{text}</p>
-      <div className="cd-k st-acts">
-        <button type="button" className="cd-l cd-late st-quiet" onClick={onYes}>{yes}</button>
-        <button type="button" className="cd-l cd-link" onClick={() => setConfirming(null)}>KEEP</button>
+  const confirmRow = (key, text, yes, onYes) => (
+    <Reveal open={confirming === key}>
+      <div className="st-confirm" role="alert">
+        <p className="cd-brief__line">{text}</p>
+        <div className="cd-k st-acts">
+          <button type="button" className="cd-l cd-late st-quiet" onClick={onYes}>{yes}</button>
+          <button type="button" className="cd-l cd-link" onClick={() => setConfirming(null)}>KEEP</button>
+        </div>
       </div>
-    </div>
-  ) : null)
+    </Reveal>
+  )
 
   let leftTitle = 'Study plan'
   let leftSub = 'READING…'
@@ -1120,11 +1126,11 @@ export default function StudyPlan({ now, onGo }) {
             </span>
           ) : null}
         </div>
-        <h1 className="cd-brief__hi st-title">{leftTitle}</h1>
+        <h1 key={`h${cur}-${selTerm?.id ?? ''}-${selGroup?.id ?? ''}`} className="cd-brief__hi st-title fs-swap">{leftTitle}</h1>
         <p className="cd-l fs-sub">{leftSub}</p>
-        <div className="fs-scroll">
+        <div key={`b${cur}-${selTerm?.id ?? ''}-${selGroup?.id ?? ''}-${editing ? 'e' : ''}`} className="fs-scroll fs-swap">
           {leftBody}
-          {error ? <p className="fs-none cd-late">{error}</p> : null}
+          <Reveal open={!!error}><p className="fs-none cd-late">{error}</p></Reveal>
           {L.portrait && right ? <div className="fs-portrait-right">{right}</div> : null}
         </div>
       </section>
@@ -1144,7 +1150,7 @@ function Rules({ rules }) {
           {rules.length} PLANNING {rules.length === 1 ? 'RULE' : 'RULES'} {open ? '−' : '+'}
         </button>
       </div>
-      {open ? <ul className="st-rules">{rules.map((r) => <li key={r}>{r}</li>)}</ul> : null}
+      <Reveal open={open}><ul className="st-rules">{rules.map((r) => <li key={r}>{r}</li>)}</ul></Reveal>
     </>
   )
 }
@@ -1242,21 +1248,21 @@ function TermEditor({ t, names, options, edit, fresh, setFresh, onAddTerm, nextN
               onChange={(e) => { const v = toNum(e.target.value); edit((p) => { findCourse(p, c.id).cr = v }) }}
             />
             <span className="cd-l cd-dim st-unit">CR</span>
-            <select
-              className="cd-l st-sel"
+            <PointSelect
+              className="st-grade-pick"
               value={c.grade || 'none'}
-              aria-label="Grade"
-              onChange={(e) => {
-                const v = e.target.value
+              label="Grade"
+              options={GRADE_HINTED}
+              width={150}
+              align="end"
+              onChange={(v) => {
                 edit((p) => {
                   const x = findCourse(p, c.id)
                   x.grade = v === 'none' ? '' : v
                   if (x.noCredit && v !== 'W') delete x.noCredit
                 })
               }}
-            >
-              {GRADE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
+            />
             <button
               type="button"
               className="st-x"
@@ -1286,25 +1292,20 @@ function TermEditor({ t, names, options, edit, fresh, setFresh, onAddTerm, nextN
                 {upper(names.get(id))} ×
               </button>
             ))}
-            <select
-              className="cd-l st-sel st-sel--add"
-              value=""
-              aria-label="Counts toward"
-              disabled={!options.length}
-              onChange={(e) => {
-                const id = e.target.value
-                if (!id) return
-                edit((p) => {
+            {options.length ? (
+              <PointSelect
+                menu
+                multi
+                label="Counts toward"
+                placeholder={c.reqs.length ? '+' : '+ COUNTS TOWARD'}
+                width={280}
+                options={options.map((o) => ({ value: o.id, label: o.label, group: o.group, hint: o.group ? 'AS A WHOLE' : null, on: c.reqs.includes(o.id) }))}
+                onChange={(id) => edit((p) => {
                   const x = findCourse(p, c.id)
                   x.reqs = x.reqs.includes(id) ? x.reqs.filter((r) => r !== id) : [...x.reqs, id]
-                })
-              }}
-            >
-              <option value="">{options.length ? (c.reqs.length ? '+' : '+ COUNTS TOWARD') : 'NO REQUIREMENTS YET'}</option>
-              {options.map((o) => (
-                <option key={o.id} value={o.id}>{c.reqs.includes(o.id) ? '✓ ' : ''}{o.group ? `${o.label} (as a whole)` : `   ${o.label}`}</option>
-              ))}
-            </select>
+                })}
+              />
+            ) : <span className="cd-l cd-dim">NO REQUIREMENTS YET</span>}
           </div>
         </div>
       ))}

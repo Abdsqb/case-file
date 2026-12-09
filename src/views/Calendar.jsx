@@ -28,6 +28,7 @@ import { Lattice } from '../lib/condense/lattice.js';
 import { give } from '../lib/condense/handoff.js';
 import ScreenRuler, { Wordmark, buzz, menuRuler, screenAt, screenRuler, screensFor, useAltViews } from '../ui/ScreenRuler.jsx';
 import sampleIcs from '../data/class-calendar.ics?raw';
+import { usePresence } from '../ui/Points.jsx';
 
 const MODE_KEY = 'casefile:calendar:mode';
 const readStr = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
@@ -359,6 +360,7 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
 
   /* ---- saving ---- */
   const [toast, setToast] = useState(null);
+  const [toastShown, toastLeaving] = usePresence(toast);
   const say = useCallback((t) => { setToast(t); clearTimeout(say.t); say.t = setTimeout(() => setToast(null), t.error ? 7000 : 6000); }, []);
   const failed = useCallback((err) => say({ text: `COULD NOT SAVE · ${String(err?.message || err).slice(0, 80)}`, error: true }), [say]);
   const saved = useCallback(() => onMutate?.({ quiet: true }), [onMutate]);
@@ -877,13 +879,13 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
       {/* --------------------------- the chosen day -------------------------- */}
       <section className="cd-ui cd-side cal-day" style={L.left} aria-label="The chosen day">
         {!L.portrait ? <div className="cd-k cd-keys__head"><span className="cd-l cd-bright">CALENDAR</span>{modes}</div> : null}
-        <h1 className="cd-brief__hi">{DAY_LONG(selDate)} {selDate.getDate()}</h1>
+        <h1 key={`h${selDate.getTime()}`} className="cd-brief__hi fs-swap">{DAY_LONG(selDate)} {selDate.getDate()}</h1>
         <p className="cd-l cal-day__sub">
           <span className={rel === 0 ? 'cd-bright' : undefined}>{relText}</span> · {selDate.toLocaleDateString(undefined, { month: 'long' }).toUpperCase()}
           {selItems.length ? <> · {selOpen} DUE{selLate ? <> · <span className="cd-late">{selLate} LATE</span></> : null}</> : null}
         </p>
 
-        <div className="cal-scroll">
+        <div key={`d${selDate.getTime()}`} className="cal-scroll fs-swap">
           <div className="cd-k cal-day__head"><span className="cd-l cd-dim">DUE</span><span className="cd-l cd-dim">{selItems.length || ''}</span></div>
           {selItems.length ? selItems.map((it) => {
             const late = !it.done && startOfDay(it.due) < today;
@@ -925,6 +927,7 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
       {L.right ? (
         <section className="cd-ui cd-side cal-side" style={L.right} aria-label={mode === 'month' ? 'The month' : 'The week'}>
           <div className="cd-k cd-keys__head"><span className="cd-l cd-bright">{head}</span>{nav}</div>
+          <div key={mode === 'month' ? 'month' : hot ? `hot${hot.seriesId}-${hot.start.getTime()}` : 'week'} className="cal-side__body fs-swap">
           {mode === 'month' ? (
             <>
               <div className="cd-an__grid">
@@ -974,6 +977,7 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
               ) : null}
             </>
           )}
+          </div>
         </section>
       ) : null}
 
@@ -985,10 +989,10 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
         </div>
       ) : null}
 
-      {toast ? (
-        <div className={`cd-ui cd-toast cal-toast${toast.error ? ' is-error' : ''}`} role="status" style={L.portrait ? undefined : { right: 32, bottom: 60 - 4, width: L.right.width }}>
-          <span className="cd-l">{toast.text}</span>
-          {toast.undo ? <button type="button" className="cd-l cd-link" onClick={() => { toast.undo(); setToast(null); }}>UNDO</button> : null}
+      {toastShown ? (
+        <div className={`cd-ui cd-toast cal-toast${toastShown.error ? ' is-error' : ''}${toastLeaving ? ' is-leaving' : ''}`} role="status" style={L.portrait ? undefined : { right: 32, bottom: 60 - 4, width: L.right.width }}>
+          <span className="cd-l">{toastShown.text}</span>
+          {toastShown.undo && !toastLeaving ? <button type="button" className="cd-l cd-link" onClick={() => { toastShown.undo(); setToast(null); }}>UNDO</button> : null}
         </div>
       ) : null}
     </div>

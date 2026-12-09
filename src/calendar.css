@@ -136,6 +136,7 @@
 .cal-class.is-live .cal-class__time::after { content: ' · NOW'; color: var(--late); }
 
 .cal-side { align-content: start; overflow: hidden; }
+.cal-side__body { display: grid; align-content: start; min-width: 0; min-height: 0; }
 .cal-nav { display: inline-flex; align-items: baseline; gap: 2px; margin-right: -6px; }
 .cd .cal-arrow { padding: 4px 7px !important; font-size: 13px !important; line-height: 12px !important; letter-spacing: 0 !important; color: var(--ink-2) !important; }
 .cd .cal-arrow:hover { color: var(--ink) !important; }
@@ -158,6 +159,7 @@
 .cal-ghost {
   position: fixed; z-index: 5; pointer-events: none; display: grid; gap: 4px;
   transform: translate(14px, -120%); padding: 8px 10px; background: rgba(5, 5, 6, 0.86);
+  animation: fs-fade 0.16s ease backwards;
   --c: var(--ink);
   background-image:
     linear-gradient(var(--c), var(--c)), linear-gradient(var(--c), var(--c)),

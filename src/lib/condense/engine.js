@@ -568,8 +568,8 @@ export class Cloud {
     // Time rings and the now cross, in the field only.
     const ringA = (1 - e) * (this.rings ? 1 : 0) * (1 - HOVER_DIM * this.hover);
     if (ringA > 0.02) {
-      ctx.setLineDash([1, 6]);
-      ctx.strokeStyle = `rgba(236,236,232,${0.16 * ringA})`;
+      ctx.setLineDash([1.4, 4]);
+      ctx.strokeStyle = `rgba(236,236,232,${0.32 * ringA})`;
       for (const rn of this.ringRn) { ctx.beginPath(); ctx.arc(this.cx, this.cy, rn * this.R, 0, 6.283); ctx.stroke(); }
       ctx.setLineDash([]);
     }

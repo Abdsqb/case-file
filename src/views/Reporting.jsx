@@ -419,9 +419,9 @@ export function Reporting({ projects, now, onRefresh, onGo, onOpenCase }) {
       {/* ------------------------------ the column ------------------------------ */}
       <section className="cd-ui cd-side fs-col" style={L.left} aria-label={col.title}>
         {!L.portrait ? <div className="cd-k cd-keys__head"><span className="cd-l cd-bright">REPORTS</span><span className="cd-l cd-dim">{scopeName}</span></div> : null}
-        <h1 className="cd-brief__hi">{col.title}</h1>
+        <h1 key={`h${col.key}`} className="cd-brief__hi fs-swap">{col.title}</h1>
         <p className="cd-l fs-sub"><span className={col.key === 'late' && col.rows.length ? 'cd-late' : 'cd-bright'}>{col.rows.length} OPEN</span> · {col.sub}</p>
-        <div className="fs-scroll">
+        <div key={`l${col.key}-${scopeName}`} className="fs-scroll fs-swap">
           {col.rows.length ? col.rows.map((e) => {
             const r = rowOf(e)
             const root = rootOf.get(e.projectId) ?? e.projectId

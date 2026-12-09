@@ -7,6 +7,8 @@ import './mobile.css';
    component in Linear's language. Take this one line out and the app is in
    its earlier design again (git tag pre-linear-redesign has all of it). */
 import './linear.css';
+/* The notes pad and the to-do, drawn in points like every screen. */
+import './windows.css';
 import { Menu, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { KEY_RAIL, useSetting, writeSetting } from './lib/settings.js';
 import { listProjects } from './lib/api';
@@ -254,46 +256,60 @@ export default function App() {
   } else if (view === 'plan' || view === 'studyplan') {
     // Full screen (below): they have their own data, so they need no cases first.
     body = null;
-  } else if (view === 'reporting') {
-    // Full screen once the cases are in (below).
-    body = null;
   } else {
-    body = <Settings projects={projects} now={now} />;
+    // Reports and Settings: full screen once the cases are in (below).
+    body = null;
   }
+
+  /* The notes pad (Shift+N) and today's to-do (Shift+T) belong to the app,
+     not to a screen: every screen of points carries them, in the same place
+     in the tree, so moving between screens does not remount them and lose
+     what is being typed. Drawn in points too (windows.css). */
+  const windows = (
+    <>
+      <NotesDrawer projects={projects} now={now} onFiled={refresh} />
+      <TodayWindow projects={projects} now={now} onChanged={refresh} />
+    </>
+  );
 
   /* The dashboard is the cloud and takes the whole window: no sidebar, no
      streak, no glass behind it to re-blur every frame while its points move.
      The other screens are reached from it by pulling down on empty space. */
-  if (view === 'dashboard' && loaded && !(loadError && projects.length === 0)) {
-    return (
-      <Condense projects={projects} now={now} onMutate={refresh} onGo={go} onOpenCase={openCase} />
-    );
+  const ok = loaded && !(loadError && projects.length === 0);
+  let full = null;
+  if (view === 'dashboard' && ok) {
+    full = <Condense projects={projects} now={now} onMutate={refresh} onGo={go} onOpenCase={openCase} />;
   }
   /* The other screens of points are drawn the same way: full screen, a ruled
      frame in the middle, and the points morph from one to the next. */
-  if (view === 'plan' || view === 'studyplan') {
-    return (
+  else if (view === 'plan' || view === 'studyplan') {
+    full = (
       <Suspense fallback={<div className="cd" />}>
         {view === 'plan' ? <Plan onGo={go} /> : <StudyPlan now={now} onGo={go} />}
       </Suspense>
     );
-  }
-  if (loaded && view === 'cases' && !(loadError && projects.length === 0)) {
-    return (
+  } else if (view === 'cases' && ok) {
+    full = (
       <Suspense fallback={<div className="cd" />}>
         <CaseFiles projects={projects} now={now} activeCaseId={activeCaseId} onSelectCase={setActiveCaseId} onMutate={refresh} onGo={go} />
       </Suspense>
     );
-  }
-  if (loaded && (view === 'calendar' || view === 'reporting')) {
-    return (
+  } else if (loaded && (view === 'calendar' || view === 'reporting')) {
+    full = (
       <Suspense fallback={<div className="cd" />}>
         {view === 'calendar'
           ? <Calendar projects={projects} now={now} onMutate={refresh} onGo={go} onOpenCase={openCase} />
           : <Reporting projects={projects} now={now} onRefresh={refresh} onGo={go} onOpenCase={openCase} />}
       </Suspense>
     );
+  } else if (view === 'settings' && ok) {
+    full = (
+      <Suspense fallback={<div className="cd" />}>
+        <Settings projects={projects} now={now} onGo={go} onOpenCase={openCase} />
+      </Suspense>
+    );
   }
+  if (full) return <>{full}{windows}</>;
 
   return (
     <>
@@ -364,11 +380,7 @@ export default function App() {
 
           It takes the cases so filing can offer them by name, and `refresh` so
           that what the clerk writes is on screen before the drawer has closed. */}
-      <NotesDrawer projects={projects} now={now} onFiled={refresh} />
-
-      {/* Today's to-do, on Shift+T. It takes the cases to show each row's
-          entry, and `refresh` so ticking one off shows in its case too. */}
-      <TodayWindow projects={projects} now={now} onChanged={refresh} />
+      {windows}
 
       {/* A phone: the screens and the notes pad, fanned out of the held to-do button. */}
       <CornerWheel items={CORNER} current={view} onPick={(item) => (item.run ? item.run() : go(item.id))} />

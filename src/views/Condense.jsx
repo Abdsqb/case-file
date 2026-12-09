@@ -36,6 +36,17 @@ import ScreenRuler, { Wordmark, menuRuler, screenAt, screenRuler, screensFor, us
 /** How wide one letter of a tracker name runs (7px type, 2.2px tracking). */
 const TAG_CH = 7;
 const TRACK_KEY = 'casefile:cloud:track';
+/* What the cloud brackets and names: [value, label, what it means], in two
+   rows of one choice: by priority, or by when it is due. */
+const TRACKS = [
+  ['high', 'HIGH', 'High priority'],
+  ['all', 'ALL', 'Every open entry (the first 16)'],
+  ['off', 'OFF', 'Nothing tracked'],
+];
+const TRACKS_DUE = [
+  ['today', 'TODAY', 'Due today, and anything late'],
+  ['tomorrow', '2 DAYS', 'Due today or tomorrow, and anything late'],
+];
 const RINGS_KEY = 'casefile:cloud:rings';
 const HOLD_MS = 220;
 const MOVE_PX = 10;
@@ -118,7 +129,11 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
 
   const slots = useMemo(() => laterSlots(now), [now]);
   const preview = useMemo(() => (text.trim() ? readLine(text, model, now, open?.caseId) : null), [text, model, now, open?.caseId]);
-  const tracked = useMemo(() => (track === 'off' ? [] : model.entries.filter((e) => track === 'all' || e.priority === 'high').slice(0, 16)), [model, track]);
+  const tracked = useMemo(() => {
+    const due = (e, upTo) => e.dayDiff != null && e.dayDiff <= upTo;   // late ones are still due
+    const keep = { off: () => false, all: () => true, high: (e) => e.priority === 'high', today: (e) => due(e, 0), tomorrow: (e) => due(e, 1) }[track] || ((e) => e.priority === 'high');
+    return model.entries.filter(keep).slice(0, 16);
+  }, [model, track]);
 
   const S = useRef({});
   S.current = { model, mode, slot, slots, open, size, text, views };
@@ -666,14 +681,16 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
               {toast.undo ? <button type="button" className="cd-l cd-link" onClick={() => { toast.undo(); setToast(null); }}>UNDO</button> : null}
             </div>
           ) : null}
-          <div className="cd-k">
-            <span className="cd-l cd-dim">TRACK</span>
-            <span className="cd-toggles">
-              {['high', 'all', 'off'].map((v) => (
-                <button key={v} type="button" className={`cd-l cd-toggle${track === v ? ' is-on' : ''}`} onClick={() => { setTrack(v); writeStr(TRACK_KEY, v); }}>{v.toUpperCase()}</button>
-              ))}
-            </span>
-          </div>
+          {[['TRACK', TRACKS], ['DUE', TRACKS_DUE]].map(([name, list]) => (
+            <div className="cd-k" key={name}>
+              <span className="cd-l cd-dim">{name}</span>
+              <span className="cd-toggles">
+                {list.map(([v, label, title]) => (
+                  <button key={v} type="button" title={title} className={`cd-l cd-toggle${track === v ? ' is-on' : ''}`} onClick={() => { setTrack(v); writeStr(TRACK_KEY, v); }}>{label}</button>
+                ))}
+              </span>
+            </div>
+          ))}
           <div className="cd-k">
             <span className="cd-l cd-dim">RINGS</span>
             <span className="cd-toggles">

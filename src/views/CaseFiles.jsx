@@ -323,6 +323,7 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
   const [subScope, setSubScope] = useState(null)
   const [sel, setSel] = useState(null)              // the picked entry's id
   const [hover, setHover] = useState(null)          // a node id in the frame
+  const [refused, setRefused] = useState(null)      // an entry a middle click could not close
   const [subComposer, setSubComposer] = useState(null)
   const [caseForm, setCaseForm] = useState(null)    // { mode: 'new'|'sub'|'rename', id, value, folderId }
   const [caseConfirm, setCaseConfirm] = useState(null)
@@ -578,6 +579,39 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
 
   const disabled = busy > 0
   const today = useToday()
+
+  /* A middle click on an entry (its row, or its node in the frame) closes it,
+     if it has no subtasks or they are all closed; a subtask closes the same
+     way. Otherwise the entry shakes: something under it is still open. */
+  const middle = (id) => {
+    if (disabled) return
+    let hit = null
+    for (const p of list) for (const raw of p.tasks || []) {
+      if (!raw || hit) continue
+      if (String(raw.id) === String(id)) hit = { entry: overlay(raw), subs: (raw.subtasks || []).filter((s) => s && !removed.includes(s.id)).map(overlay) }
+      else for (const s of raw.subtasks || []) if (s && String(s.id) === String(id)) hit = { entry: overlay(s), subs: [] }
+    }
+    if (!hit || hit.entry.completed || removed.includes(hit.entry.id)) return
+    if (hit.subs.some((s) => !s.completed)) {
+      buzz(4)
+      // Off and on again, so a second click shakes it again.
+      setRefused(null)
+      setTimeout(() => setRefused(String(hit.entry.id)), 30)
+      return
+    }
+    buzz(10)
+    patchTask(hit.entry.id, { completed: true })
+  }
+  useEffect(() => {
+    if (refused === null) return undefined
+    const t = setTimeout(() => setRefused(null), 420)
+    return () => clearTimeout(t)
+  }, [refused])
+  const onMiddle = (id) => ({
+    // Without this the browser would start scrolling on a middle press.
+    onMouseDown: (e) => { if (e.button === 1) e.preventDefault() },
+    onAuxClick: (e) => { if (e.button === 1) { e.preventDefault(); middle(id) } },
+  })
   /* How much is already due on each day, across every case: the date picker
      draws it under each day, so a date can be put where there is room. */
   const dueMarks = useMemo(() => {
@@ -623,9 +657,10 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
           <button
             key={m.n.id}
             type="button"
-            className={cx('cf-node', `is-${m.n.kind}`, `is-${m.n.tone}`, on && 'is-on', !name && 'is-quiet')}
+            className={cx('cf-node', `is-${m.n.kind}`, `is-${m.n.tone}`, on && 'is-on', !name && 'is-quiet', refused === m.n.id.slice(2) && 'is-refused')}
             style={{ left: m.x - F.x0 - m.k / 2 - 4, top: m.y - F.y0 - 22, width: geo.labelW + m.k + 14, '--i': Math.min(mi, 24) }}
             onClick={() => pickNode(m)}
+            {...(m.n.kind === 'entry' || m.n.kind === 'subtask' ? onMiddle(m.n.id.slice(2)) : null)}
             onPointerEnter={(e) => { if (e.pointerType === 'mouse') setHover(m.n.id) }}
             onPointerLeave={() => setHover(null)}
             title={m.n.label}
@@ -706,6 +741,8 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
               subCount={subs.length}
               sel={sel === task.id}
               onSel={() => pick(task.id)}
+              mid={onMiddle(task.id)}
+              refused={refused === String(task.id)}
               onToday={today.taskIds.includes(task.id)}
               disabled={disabled}
               rowRef={(el) => { if (el) rowRefs.current.set(String(task.id), el); else rowRefs.current.delete(String(task.id)) }}
@@ -725,6 +762,7 @@ export function CaseFiles({ projects, now, activeCaseId, onSelectCase, onMutate,
                 inheritedDue={due}
                 sel={sel === sub.id}
                 onSel={() => pick(sub.id)}
+                mid={onMiddle(sub.id)}
                 onToday={today.taskIds.includes(sub.id)}
                 disabled={disabled}
                 rowRef={(el) => { if (el) rowRefs.current.set(String(sub.id), el); else rowRefs.current.delete(String(sub.id)) }}
@@ -1013,7 +1051,7 @@ function NameForm({ tag, value, placeholder, yes, disabled, onChange, onSubmit, 
 
 /* One entry: a dot, its title, how it stands and when. Picked, it opens into
    everything that can be done to it. */
-function EntryRow({ entry, now, isSub = false, inheritedDue = null, from = null, subCount = 0, sel, onSel, onToday, disabled, rowRef, onPatch, onDelete, onAddSub, fileTargets, onFile, onLift, marks }) {
+function EntryRow({ entry, now, isSub = false, inheritedDue = null, from = null, subCount = 0, sel, onSel, mid, refused = false, onToday, disabled, rowRef, onPatch, onDelete, onAddSub, fileTargets, onFile, onLift, marks }) {
   const [draft, setDraft] = useState(entry.title || '')
   const [arm, setArm] = useState(false)
   useEffect(() => { setDraft(entry.title || '') }, [entry.title, sel])
@@ -1045,8 +1083,8 @@ function EntryRow({ entry, now, isSub = false, inheritedDue = null, from = null,
   }
 
   return (
-    <div className={cx('cf-row', isSub && 'is-sub', sel && 'is-on', done && 'is-done')} ref={rowRef}>
-      <button type="button" className="cf-row__hit" onClick={onSel} aria-expanded={sel}>
+    <div className={cx('cf-row', isSub && 'is-sub', sel && 'is-on', done && 'is-done', refused && 'is-refused')} ref={rowRef}>
+      <button type="button" className="cf-row__hit" onClick={onSel} aria-expanded={sel} {...mid}>
         <span className={cx('cf-dot', `is-${tone}`)} />
         <span className="fs-row__t">
           <span className="fs-row__title">{entry.title || 'Untitled entry'}</span>

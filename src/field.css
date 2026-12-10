@@ -279,6 +279,22 @@ a.fs-wire__row:hover .fs-wire__t { color: var(--ink); }
 .cf-spot { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.3s ease; }
 .cf-spot.is-on { opacity: 1; }
 
+/* A middle click that could not close an entry (a subtask is still open):
+   its name shakes once and warms to the late colour (CaseFiles.jsx). */
+.cf-node.is-refused .cf-node__t, .cf-row.is-refused .fs-row__title { animation: cf-refuse 0.36s ease, cf-refuse-tint 0.42s ease; }
+@keyframes cf-refuse {
+  0%, 100% { transform: none; }
+  20% { transform: translateX(-3px); }
+  40% { transform: translateX(3px); }
+  60% { transform: translateX(-2px); }
+  80% { transform: translateX(1px); }
+}
+@keyframes cf-refuse-tint { 30% { color: var(--late); } }
+@media (prefers-reduced-motion: reduce) {
+  .cf-node.is-refused .cf-node__t, .cf-row.is-refused .fs-row__title { animation: cf-refuse-tint 0.42s ease; }
+}
+[data-motion='reduced'] .cf-node.is-refused .cf-node__t, [data-motion='reduced'] .cf-row.is-refused .fs-row__title { animation: cf-refuse-tint 0.42s ease; }
+
 /* The entries. */
 .cf-list { margin-top: 8px; }
 .cf-row { border-bottom: 1px solid var(--ink-4); }

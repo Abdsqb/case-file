@@ -205,9 +205,11 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   }, []);
   const closeEntry = useCallback(() => { engine.current.close(); setMode('field'); setOpenId(null); setLayout(null); }, []);
 
-  const complete = useCallback((e) => {
+  // Closed from the field (a middle click), nothing is open to burst: its
+  // points go to join the rest of the cloud as the model drops it.
+  const complete = useCallback((e, { inField = false } = {}) => {
     patch(e.id, { completed: true });
-    engine.current.burst(); engine.current.close();
+    if (!inField) { engine.current.burst(); engine.current.close(); }
     setMode('field'); setOpenId(null); setLayout(null);
     buzz(14);
     updateTask(e.id, { completed: true }).then(saved).catch((err) => { patch(e.id, { completed: false }); failed(err); });
@@ -345,6 +347,30 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
         buzz(6);
       }, knot ? HOLD_MS + 200 : HOLD_MS);
     }
+  };
+
+  /* A middle click on an entry in the field (its node, or its tracker's name)
+     closes it, if it has no subtasks or they are all closed; otherwise it
+     says how many are still open. */
+  const middleOn = (ev) => {
+    const st = S.current;
+    if (st.mode !== 'field' || st.views || G.current || !engine.current) return null;
+    const tag = ev.target.closest('.cd-tag.is-track');
+    if (tag) return model.entries.find((e) => String(e.id) === tag.dataset.id) || null;
+    if (ev.target.closest('input, textarea, button, a, .cd-ui')) return null;
+    return engine.current.knotAt(ev.clientX, ev.clientY);
+  };
+  // Without this the browser would start scrolling on a middle press.
+  const onMouseDown = (ev) => { if (ev.button === 1 && middleOn(ev)) ev.preventDefault(); };
+  const onAuxClick = (ev) => {
+    if (ev.button !== 1) return;
+    const e = middleOn(ev);
+    if (!e) return;
+    ev.preventDefault();
+    const open = e.subs.filter((s) => !s.completed).length;
+    if (open) { buzz(4); say({ text: `${open} ${open === 1 ? 'SUBTASK' : 'SUBTASKS'} STILL OPEN · ${short(e.title, 30)}` }); return; }
+    unhover();
+    complete(e, { inField: true });
   };
 
   // With a mouse, the knot under it lifts and brightens.
@@ -539,6 +565,8 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       onPointerUp={(e) => endGesture(e)}
       onPointerCancel={(e) => endGesture(e, true)}
       onPointerLeave={unhover}
+      onMouseDown={onMouseDown}
+      onAuxClick={onAuxClick}
       onContextMenu={(e) => { if (!e.target.closest('input, textarea')) e.preventDefault(); }}
     >
       <canvas ref={canvasRef} className="cd-canvas" aria-hidden="true" />
@@ -596,6 +624,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
         <button
           type="button"
           key={t.e.id}
+          data-id={t.e.id}
           className={`cd-ui cd-tag is-track${t.right ? '' : ' is-left'}${mode === 'look' ? ' is-faded' : ''}${t.e.id === hotId ? ' is-hot' : ''}`}
           style={t.right ? { left: t.ax, top: t.top } : { right: size.w - t.ax, top: t.top }}
           onClick={() => openEntry(t.e)}

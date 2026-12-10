@@ -112,6 +112,8 @@ export function homesNear(n, at, use, r) {
 /* A line of points, the one shape the cloud's lines share: the links inside
    an entry and the links between entries of a case. */
 const LINE = { per: 0.8, a: 0.44 };   // points per px along it; how bright
+// Dust round a synapse node: how many, and out to what share of the synapse.
+const HALO = { mid: 16, sub: 10, rMid: 0.4, rSub: 0.3 };
 
 /* A gentle curve from A to B, bowed to one side (the middle pulled off the
    straight by 0.3 of its length, so it bows out by about 0.15); side 0 is a
@@ -334,7 +336,7 @@ export class Cloud {
       k.syn = synapse(k.kr, k.R, e.subs);
       k.nodes = k.syn.V.length * 6 + Math.round(k.R * 0.8);
       k.lines = Math.round(k.syn.len * LINE.per);
-      k.halo = (k.syn.V.length + 1) * 5;
+      k.halo = HALO.mid + (k.syn.V.length - 1) * HALO.sub;
     });
     const links = caseLinks(model.entries, knots);
     const linkLen = links.reduce((t, c) => t + c.len, 0);
@@ -379,11 +381,15 @@ export class Cloud {
         const [px, py] = onCurve(c, kr());
         put(kx + px + gauss(kr) * 0.3, ky + py + gauss(kr) * 0.3, LINE.a * (0.8 + 0.2 * kr()) * dim * (c.done ? 0.55 : 1), 0.9 + kr() * 0.3, 0.025 + kr() * 0.02, 3, ei);
       }
-      // A light scatter round each node (the middle one a little wider), so
-      // a node reads as a star with some dust about it, not a hard dot.
-      for (let j = 0; j < halo; j++) {
-        const k = j % (V.length + 1), v = k === V.length ? 0 : k, sh = R * (v === 0 ? 0.22 : 0.16);
-        put(kx + V[v][0] + gauss(kr) * sh, ky + V[v][1] + gauss(kr) * sh, (0.22 + 0.2 * kr()) * (V[v][2] ? 0.5 : 1) * dim, 0.8 + kr() * 0.4, 0.02 + kr() * 0.02, 3, ei);
+      // Dust round each node (the middle one more, and wider), spread evenly
+      // over a disc: angles in even steps, each nudged, and the radius taken
+      // so the area is filled evenly rather than bunched at the node.
+      for (let v = 0; v < V.length; v++) {
+        const n = v === 0 ? HALO.mid : HALO.sub, out = R * (v === 0 ? HALO.rMid : HALO.rSub), a0 = kr() * 6.283;
+        for (let q = 0; q < n; q++) {
+          const a = a0 + ((q + kr() * 0.8) / n) * 6.283, d = out * Math.sqrt(0.04 + 0.96 * kr());
+          put(kx + V[v][0] + Math.cos(a) * d, ky + V[v][1] + Math.sin(a) * d, (0.26 + 0.24 * kr()) * (V[v][2] ? 0.5 : 1) * dim, 0.8 + kr() * 0.45, 0.02 + kr() * 0.02, 3, ei);
+        }
       }
       put(kx, ky, 1, 3, 0.05, 4, ei);
     });

@@ -162,7 +162,8 @@ html.motion-reduced .cd-toast { animation: none; transition: none; }
 .cd-ui.cd-tag { pointer-events: auto; padding: 6px 8px !important; margin: -6px -8px; }
 .cd-tag.is-track { animation: cd-in 0.4s ease both; transition: opacity 0.2s ease; }
 .cd-tag.is-track { gap: 2px; }
-.cd-tag.is-track .cd-l { font-size: 7px; line-height: 9.8px; letter-spacing: 2.2px; }
+/* 10px lines put the first line's middle 5px down, where the leader meets it (engine.js). */
+.cd-tag.is-track .cd-l { font-size: 8px; line-height: 10px; letter-spacing: 2.2px; }
 .cd-tag.is-track:hover .cd-l:first-child { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--ink-3); }
 .cd-tag.is-faded { opacity: 0.3; pointer-events: none; }
 /* An entry opened: its steps rise in one after another as the points settle. */

@@ -34,8 +34,8 @@ import { usingMouse } from '../lib/pointer.js';
 import { usePresence } from '../ui/Points.jsx';
 import ScreenRuler, { Wordmark, menuRuler, screenAt, screenRuler, screensFor, useAltViews } from '../ui/ScreenRuler.jsx';
 
-/** How wide one letter of a tracker name runs (7px type, 2.2px tracking). */
-const TAG_CH = 7;
+/** How wide one letter of a tracker name runs at most (8px type, 2.2px tracking: 5.7-6.8 measured). */
+const TAG_CH = 7.4;
 const TRACK_KEY = 'casefile:cloud:track';
 /* What the cloud brackets and names: [value, label, what it means], in two
    rows of one choice: by priority, or by when it is due. */

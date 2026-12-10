@@ -113,7 +113,7 @@ export function homesNear(n, at, use, r) {
    an entry and the links between entries of a case. */
 const LINE = { per: 0.8, a: 0.44 };   // points per px along it; how bright
 // Dust round a synapse node: how many, and out to what share of the synapse.
-const HALO = { mid: 16, sub: 10, rMid: 0.4, rSub: 0.3 };
+const HALO = { mid: 20, sub: 12, rMid: 0.55, rSub: 0.42 };
 
 /* A gentle curve from A to B, bowed to one side (the middle pulled off the
    straight by 0.3 of its length, so it bows out by about 0.15); side 0 is a

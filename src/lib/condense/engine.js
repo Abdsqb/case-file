@@ -334,13 +334,14 @@ export class Cloud {
       k.syn = synapse(k.kr, k.R, e.subs);
       k.nodes = k.syn.V.length * 6 + Math.round(k.R * 0.8);
       k.lines = Math.round(k.syn.len * LINE.per);
+      k.halo = (k.syn.V.length + 1) * 5;
     });
     const links = caseLinks(model.entries, knots);
     const linkLen = links.reduce((t, c) => t + c.len, 0);
     const linkPer = Math.min(LINE.per, 3000 / (linkLen || 1));   // a guard: a few thousand points at most
     const linkN = links.map((c) => Math.max(2, Math.round(c.len * linkPer)));
     const linkTotal = linkN.reduce((t, n) => t + n, 0);
-    const total = knots.reduce((t, k) => t + k.nodes + k.lines + 1, 0) + linkTotal + 8;
+    const total = knots.reduce((t, k) => t + k.nodes + k.lines + k.halo + 1, 0) + linkTotal + 8;
     const g = group(total, ['kind', 'ent', 'la', 'lb']);
     let i = 0;
     const put = (x, y, a, sz, k, kind, ent) => {
@@ -356,13 +357,13 @@ export class Cloud {
     this.pos = new Map(); this.knotR = new Map(); this.entIndex = new Map(); this.lateIds = [];
     const starts = new Map();
     model.entries.forEach((e, ei) => {
-      const { kr, R, syn, kx, ky, nodes, lines } = knots[ei];
+      const { kr, R, syn, kx, ky, nodes, lines, halo } = knots[ei];
       const { V } = syn;
       this.pos.set(e.id, [kx, ky]);
       this.entIndex.set(e.id, ei);
       if (e.dayDiff != null && e.dayDiff < 0) this.lateIds.push(e.id);
       this.knotR.set(e.id, R);
-      starts.set(e.id, [i, nodes + lines]);
+      starts.set(e.id, [i, nodes + lines + halo]);
       const dim = e.due == null ? 0.6 : 1;
       // Its nodes: crisp stars, the middle one with twice the points of the
       // others; a subtask that is done, dim.
@@ -377,6 +378,12 @@ export class Cloud {
         for (const q of syn.E) { c = q; x -= q.len; if (x <= 0) break; }
         const [px, py] = onCurve(c, kr());
         put(kx + px + gauss(kr) * 0.3, ky + py + gauss(kr) * 0.3, LINE.a * (0.8 + 0.2 * kr()) * dim * (c.done ? 0.55 : 1), 0.9 + kr() * 0.3, 0.025 + kr() * 0.02, 3, ei);
+      }
+      // A light scatter round each node (the middle one a little wider), so
+      // a node reads as a star with some dust about it, not a hard dot.
+      for (let j = 0; j < halo; j++) {
+        const k = j % (V.length + 1), v = k === V.length ? 0 : k, sh = R * (v === 0 ? 0.22 : 0.16);
+        put(kx + V[v][0] + gauss(kr) * sh, ky + V[v][1] + gauss(kr) * sh, (0.22 + 0.2 * kr()) * (V[v][2] ? 0.5 : 1) * dim, 0.8 + kr() * 0.4, 0.02 + kr() * 0.02, 3, ei);
       }
       put(kx, ky, 1, 3, 0.05, 4, ei);
     });

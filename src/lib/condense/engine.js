@@ -121,20 +121,73 @@ function curve(A, B, side) {
 const onCurve = (c, u) => { const w = 1 - u; return [w * w * c.ax + 2 * w * u * c.cx + u * u * c.bx, w * w * c.ay + 2 * w * u * c.cy + u * u * c.by]; };
 
 /**
- * An entry as a small synapse: a node at its middle and two or three more
- * round it, each joined to the middle by a curve (and, with three, two of
- * them now and then to each other). Seeded by the entry, so it keeps its
- * shape from one visit to the next.
+ * An entry as a small synapse: a node at its middle for the entry itself and
+ * one round it for each of its subtasks, each joined to the middle by a curve.
+ * An entry with no subtasks is a lone star. A subtask that is done is a dim
+ * node (as in the opened entry), so the cloud shows how far along each is.
+ * Seeded by the entry, so it keeps its shape from one visit to the next.
  */
-function synapse(r, R) {
-  const m = r() < 0.5 ? 3 : 4, a0 = r() * 6.283, V = [[0, 0]], E = [];
-  for (let k = 1; k < m; k++) {
-    const a = a0 + ((k - 1) / (m - 1)) * 6.283 + (r() - 0.5) * 0.9, d = (0.65 + r() * 0.3) * R;
-    V.push([Math.cos(a) * d, Math.sin(a) * d]);
-    E.push(curve(V[0], V[k], E.length % 2 ? 1 : -1));
+function synapse(r, R, subs = []) {
+  const m = subs.length, a0 = r() * 6.283, V = [[0, 0, false]], E = [];
+  for (let k = 0; k < m; k++) {
+    // Many subtasks take two rings, so their nodes do not run together.
+    const ring = m > 8 && k % 2 ? 0.58 : 0.8;
+    const a = a0 + (k / m) * 6.283 + (r() - 0.5) * Math.min(0.9, 4 / m), d = (ring + r() * 0.15) * R;
+    const done = !!subs[k].completed;
+    V.push([Math.cos(a) * d, Math.sin(a) * d, done]);
+    E.push({ ...curve(V[0], V[k + 1], k % 2 ? 1 : -1), done });
   }
-  if (m === 4 && r() < 0.6) E.push(curve(V[1], V[2], E.length % 2 ? 1 : -1));
   return { V, E, len: E.reduce((t, c) => t + c.len, 0) };
+}
+
+/*
+ * Entries of one case due about the same day land on one spot, and the late
+ * ones all crowd round now. Nudge them apart: round the ring far more than
+ * across it (the ring is when it is due), staying inside the case's slice and
+ * near their own ring. Any that still crowd come out smaller. Works on the
+ * knots' kx, ky and R in place; the same entries always land the same way.
+ */
+function spread(knots, entries, cases, cx, cy, RC) {
+  const n = knots.length;
+  if (n < 2) return;
+  const caseAng = new Map(cases.map((c) => [c.id, c.angle]));
+  const half = ((360 / Math.max(1, cases.length)) * 0.48 * Math.PI) / 180;
+  const lim = entries.map((e) => ({ a0: ((caseAng.get(e.caseId) ?? e.angle) * Math.PI) / 180, lo: Math.max(0.03, e.rn - 0.07) * RC, hi: (e.rn + 0.07) * RC }));
+  const need = (A, B) => (A.R + B.R) * 0.9 + 4;
+  const nudge = (K, mx, my) => {
+    const rx = K.kx - cx, ry = K.ky - cy, rl = Math.hypot(rx, ry) || 1, ux = rx / rl, uy = ry / rl, along = mx * ux + my * uy;
+    K.kx += mx - ux * along * 0.65; K.ky += my - uy * along * 0.65;
+  };
+  const hold = (K, L) => {
+    let a = Math.atan2(K.ky - cy, K.kx - cx), r = Math.hypot(K.kx - cx, K.ky - cy);
+    let da = Math.atan2(Math.sin(a - L.a0), Math.cos(a - L.a0));
+    da = Math.max(-half, Math.min(half, da)); a = L.a0 + da;
+    r = Math.max(L.lo, Math.min(L.hi, r));
+    K.kx = cx + Math.cos(a) * r; K.ky = cy + Math.sin(a) * r;
+  };
+  for (let it = 0; it < 80; it++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      const A = knots[i], B = knots[j];
+      let dx = B.kx - A.kx, dy = B.ky - A.ky, d = Math.hypot(dx, dy);
+      const want = need(A, B);
+      if (d >= want) continue;
+      if (d < 0.01) { const t = i * 2.399 + j * 1.13; dx = Math.cos(t); dy = Math.sin(t); d = 1; }
+      const push = ((want - d) * 0.3) / d;
+      nudge(A, -dx * push, -dy * push); nudge(B, dx * push, dy * push);
+      moved = true;
+    }
+    for (let i = 0; i < n; i++) hold(knots[i], lim[i]);
+    if (!moved) break;
+  }
+  const shrink = new Array(n).fill(1);
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    const A = knots[i], B = knots[j], d = Math.hypot(B.kx - A.kx, B.ky - A.ky), want = need(A, B);
+    if (d >= want) continue;
+    const f = Math.max(0.55, (d - 4) / ((A.R + B.R) * 0.9));
+    shrink[i] = Math.min(shrink[i], f); shrink[j] = Math.min(shrink[j], f);
+  }
+  for (let i = 0; i < n; i++) knots[i].R *= shrink[i];
 }
 
 /* Entries of one case, joined nearest first (a tree) by curves that start
@@ -272,13 +325,19 @@ export class Cloud {
     // Background dust: sparse, and the points are at the entries, not between them.
     const haze = 450, warmth = 126;
     const grain = Math.round(900 * area);
-    // Each entry is a small synapse (above), as wide as the entry is big.
+    // Each entry is a small synapse (above), a little wider the bigger it
+    // is, set apart from any it would land on (spread()).
     const knots = model.entries.map((e) => {
-      const kr = rng(hash(e.id));
-      const R = (6 + Math.sqrt(e.size) * 0.95) * scale * 2.1;
-      const syn = synapse(kr, R);
       const [kx, ky] = this.polar(e.angle, e.rn);
-      return { kr, R, syn, kx, ky, nodes: syn.V.length * 6 + Math.round(R * 0.8), lines: Math.round(syn.len * LINE.per) };
+      return { kx, ky, R: this.R * (0.034 + 0.034 * Math.min(1, Math.max(0, (e.size - 36) / 160))) };
+    });
+    spread(knots, model.entries, cases, this.cx, this.cy, this.R);
+    model.entries.forEach((e, ei) => {
+      const k = knots[ei];
+      k.kr = rng(hash(e.id));
+      k.syn = synapse(k.kr, k.R, e.subs);
+      k.nodes = k.syn.V.length * 6 + Math.round(k.R * 0.8);
+      k.lines = Math.round(k.syn.len * LINE.per);
     });
     const links = caseLinks(model.entries, knots);
     const linkLen = links.reduce((t, c) => t + c.len, 0);
@@ -305,7 +364,7 @@ export class Cloud {
     // little more toward the middle. Nothing radiates, so no spokes or web.
     const half = this.R / 0.94;
     const waves = Array.from({ length: 5 }, () => { const t = r() * 6.283, f = (1.4 + r() * 2.6) / half; return [Math.cos(t) * f, Math.sin(t) * f, r() * 6.283, 0.5 + r() * 0.5]; });
-    const glows = model.entries.map((e) => { const [x, y] = this.polar(e.angle, e.rn); return [x, y, (34 + Math.sqrt(e.size) * 4) * scale * 0.75, e.due == null ? 0.45 : 1]; });
+    const glows = model.entries.map((e, ei) => { const { kx: x, ky: y } = knots[ei]; return [x, y, (34 + Math.sqrt(e.size) * 4) * scale * 0.75, e.due == null ? 0.45 : 1]; });
     const density = (x, y) => {
       let n = 0; for (const [fx, fy, ph, w] of waves) n += Math.sin(x * fx + y * fy + ph) * w;
       let d = 0.008 + Math.max(0, n) * 0.015;
@@ -335,18 +394,19 @@ export class Cloud {
       this.knotR.set(e.id, R);
       starts.set(e.id, [i, nodes + lines]);
       const dim = e.due == null ? 0.6 : 1;
-      // Its nodes: crisp stars, the middle one with twice the points of the others.
+      // Its nodes: crisp stars, the middle one with twice the points of the
+      // others; a subtask that is done, dim.
       const sv = Math.max(0.45, 0.05 * R);
       for (let j = 0; j < nodes; j++) {
         const k = j % (V.length + 1), v = k === V.length ? 0 : k;
-        put(kx + V[v][0] + gauss(kr) * sv, ky + V[v][1] + gauss(kr) * sv, (v === 0 ? 1 : 0.85) * (0.85 + 0.15 * kr()) * dim, 1.2 + kr() * 0.4, 0.025 + kr() * 0.03, 3, ei);
+        put(kx + V[v][0] + gauss(kr) * sv, ky + V[v][1] + gauss(kr) * sv, (v === 0 ? 1 : V[v][2] ? 0.3 : 0.85) * (0.85 + 0.15 * kr()) * dim, 1.2 + kr() * 0.4, 0.025 + kr() * 0.03, 3, ei);
       }
       // Its lines.
       for (let j = 0; j < lines; j++) {
         let x = kr() * syn.len, c = syn.E[0];
         for (const q of syn.E) { c = q; x -= q.len; if (x <= 0) break; }
         const [px, py] = onCurve(c, kr());
-        put(kx + px + gauss(kr) * 0.3, ky + py + gauss(kr) * 0.3, LINE.a * (0.8 + 0.2 * kr()) * dim, 0.9 + kr() * 0.3, 0.025 + kr() * 0.02, 3, ei);
+        put(kx + px + gauss(kr) * 0.3, ky + py + gauss(kr) * 0.3, LINE.a * (0.8 + 0.2 * kr()) * dim * (c.done ? 0.55 : 1), 0.9 + kr() * 0.3, 0.025 + kr() * 0.02, 3, ei);
       }
       put(kx, ky, 1, 3, 0.05, 4, ei);
     });

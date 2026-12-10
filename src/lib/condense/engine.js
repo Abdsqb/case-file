@@ -12,7 +12,8 @@
  * with its steps as smaller clouds around it. Closing lets them go back.
  *
  * Groups of points, each a set of typed arrays:
- *   cloud   the archive (grain, a lobe of haze per case, the core, the knots)
+ *   cloud   the archive: a synapse per entry, and lines between those of a case
+ *           (every point is part of a node or a line; there is no dust)
  *   detail  the opened entry and its steps
  *   free    a new sentence streaming in, a finished entry breaking up
  * Every point springs toward a home with damping set from its stiffness, so
@@ -113,10 +114,11 @@ export function homesNear(n, at, use, r) {
 const LINE = { per: 0.8, a: 0.44 };   // points per px along it; how bright
 
 /* A gentle curve from A to B, bowed to one side (the middle pulled off the
-   straight by 0.3 of its length, so it bows out by about 0.15). */
+   straight by 0.3 of its length, so it bows out by about 0.15); side 0 is a
+   straight line. */
 function curve(A, B, side) {
   const dx = B[0] - A[0], dy = B[1] - A[1];
-  return { ax: A[0], ay: A[1], bx: B[0], by: B[1], cx: (A[0] + B[0]) / 2 - dy * 0.3 * side, cy: (A[1] + B[1]) / 2 + dx * 0.3 * side, len: Math.hypot(dx, dy) * 1.06 };
+  return { ax: A[0], ay: A[1], bx: B[0], by: B[1], cx: (A[0] + B[0]) / 2 - dy * 0.3 * side, cy: (A[1] + B[1]) / 2 + dx * 0.3 * side, len: Math.hypot(dx, dy) * (side ? 1.06 : 1) };
 }
 const onCurve = (c, u) => { const w = 1 - u; return [w * w * c.ax + 2 * w * u * c.cx + u * u * c.bx, w * w * c.ay + 2 * w * u * c.cy + u * u * c.by]; };
 
@@ -190,8 +192,8 @@ function spread(knots, entries, cases, cx, cy, RC) {
   for (let i = 0; i < n; i++) knots[i].R *= shrink[i];
 }
 
-/* Entries of one case, joined nearest first (a tree) by curves that start
-   just outside each one. */
+/* Entries of one case, joined nearest first (a tree) by straight lines that
+   start just outside each one. */
 function caseLinks(entries, knots) {
   const by = new Map();
   entries.forEach((e, i) => { const k = e.caseId ?? e.caseName; if (!by.has(k)) by.set(k, []); by.get(k).push(i); });
@@ -206,7 +208,7 @@ function caseLinks(entries, knots) {
       const A = knots[a], B = knots[b];
       if (d < A.R + B.R + 8) continue;
       const ux = (B.kx - A.kx) / d, uy = (B.ky - A.ky) / d;
-      out.push({ ...curve([A.kx + ux * (A.R + 3), A.ky + uy * (A.R + 3)], [B.kx - ux * (B.R + 3), B.ky - uy * (B.R + 3)], 1), a, b });
+      out.push({ ...curve([A.kx + ux * (A.R + 3), A.ky + uy * (A.R + 3)], [B.kx - ux * (B.R + 3), B.ky - uy * (B.R + 3)], 0), a, b });
     }
   }
   return out;
@@ -319,12 +321,6 @@ export class Cloud {
     const order = snap ? shuffled(snap.n, sr) : null;
     if (snap) { this.arriveFrom = snap.frame; this.arriveAt = performance.now(); }
     const cases = model.cases;
-    const scale = this.R / 400;
-    const area = (this.w * this.h) / (1280 * 800);
-
-    // Background dust: sparse, and the points are at the entries, not between them.
-    const haze = 450, warmth = 126;
-    const grain = Math.round(900 * area);
     // Each entry is a small synapse (above), a little wider the bigger it
     // is, set apart from any it would land on (spread()).
     const knots = model.entries.map((e) => {
@@ -344,7 +340,7 @@ export class Cloud {
     const linkPer = Math.min(LINE.per, 3000 / (linkLen || 1));   // a guard: a few thousand points at most
     const linkN = links.map((c) => Math.max(2, Math.round(c.len * linkPer)));
     const linkTotal = linkN.reduce((t, n) => t + n, 0);
-    const total = grain + haze + warmth + knots.reduce((t, k) => t + k.nodes + k.lines + 1, 0) + linkTotal + 8;
+    const total = knots.reduce((t, k) => t + k.nodes + k.lines + 1, 0) + linkTotal + 8;
     const g = group(total, ['kind', 'ent', 'la', 'lb']);
     let i = 0;
     const put = (x, y, a, sz, k, kind, ent) => {
@@ -352,37 +348,11 @@ export class Cloud {
       // The first time, everything gathers out of a soft puff at the middle.
       if (snap) { const j = order[i % snap.n]; g.x[i] = snap.x[j]; g.y[i] = snap.y[j]; }
       else {
-        const gather = first && kind !== 0;   // the background grain is simply there
+        const gather = first;
         g.x[i] = gather ? this.cx + (x - this.cx) * 0.12 + gauss(r) * 18 : x; g.y[i] = gather ? this.cy + (y - this.cy) * 0.12 + gauss(r) * 18 : y;
       }
       i++;
     };
-    for (let j = 0; j < grain; j++) put(r() * this.w, r() * this.h, 0.04 + r() * 0.09, 0.8 + r() * 0.6, 0.02, 0, -1);
-    // Haze: an abstract scatter, not wedges. Points are drawn at random inside
-    // the frame and kept in proportion to a soft density: a few slow waves that
-    // make uneven clumps and voids, plus a wide glow around every entry, a
-    // little more toward the middle. Nothing radiates, so no spokes or web.
-    const half = this.R / 0.94;
-    const waves = Array.from({ length: 5 }, () => { const t = r() * 6.283, f = (1.4 + r() * 2.6) / half; return [Math.cos(t) * f, Math.sin(t) * f, r() * 6.283, 0.5 + r() * 0.5]; });
-    const glows = model.entries.map((e, ei) => { const { kx: x, ky: y } = knots[ei]; return [x, y, (34 + Math.sqrt(e.size) * 4) * scale * 0.75, e.due == null ? 0.45 : 1]; });
-    const density = (x, y) => {
-      let n = 0; for (const [fx, fy, ph, w] of waves) n += Math.sin(x * fx + y * fy + ph) * w;
-      let d = 0.008 + Math.max(0, n) * 0.015;
-      for (const [gx, gy, sg, w] of glows) { const q = ((x - gx) ** 2 + (y - gy) ** 2) / (2 * sg * sg); if (q < 9) d += Math.exp(-q) * w; }
-      const rc = Math.hypot(x - this.cx, y - this.cy) / this.R;
-      return d * (1.15 - 0.45 * Math.min(1, rc));
-    };
-    let tries = 0;
-    for (let j = 0; j < haze && tries < haze * 40; tries++) {
-      const x = this.cx + (r() * 2 - 1) * half * 0.98, y = this.cy + (r() * 2 - 1) * half * 0.98;
-      const d = density(x, y);
-      if (r() * 1.6 > d) continue;
-      put(x, y, Math.min(0.75, (0.1 + r() * 0.3) * (0.55 + d * 0.6)), 0.7 + r() * 1.1, 0.02 + r() * 0.02, 1, -1);
-      j++;
-    }
-    // A faint warmth at the middle, where now is.
-    for (let j = 0; j < warmth; j++) { const [x, y] = this.polar(r() * 360, Math.abs(gauss(r)) * 0.07); put(x, y, 0.2 + r() * 0.45, 0.8 + r() * 0.9, 0.04, 2, -1); }
-
     this.pos = new Map(); this.knotR = new Map(); this.entIndex = new Map(); this.lateIds = [];
     const starts = new Map();
     model.entries.forEach((e, ei) => {
@@ -426,8 +396,9 @@ export class Cloud {
     this.cloud = g;
     // More points came over than the cloud has places for: the rest fly to
     // points of it, spread over the whole of it as the others are, and join them.
+    // With nothing open there is nothing to join: they gather at now and fade.
     if (snap && snap.n > g.n) {
-      for (let q = g.n; q < snap.n; q++) { const s = order[q]; this.merge(snap.x[s], snap.y[s], (sr() * g.n) | 0, sr); }
+      for (let q = g.n; q < snap.n; q++) { const s = order[q]; if (g.n) this.merge(snap.x[s], snap.y[s], (sr() * g.n) | 0, sr); else this.toNow(snap.x[s], snap.y[s], sr); }
     }
     if (keep && !first) {
       /* An entry gone (closed, deleted, out of the filter): its points are the
@@ -452,7 +423,6 @@ export class Cloud {
         for (let j = 0; j < Math.min(n, o[1]); j++) { g.x[s + j] = old.x[o[0] + j]; g.y[s + j] = old.y[o[0] + j]; g.vx[s + j] = old.vx[o[0] + j]; g.vy[s + j] = old.vy[o[0] + j]; }
         g.x[s + n] = old.x[o[0] + o[1]]; g.y[s + n] = old.y[o[0] + o[1]];
       }
-      for (let j = 0; j < Math.min(old.n, g.n) && g.kind[j] < 3 && old.kind[j] === g.kind[j]; j++) { g.x[j] = old.x[j]; g.y[j] = old.y[j]; }
       // A new entry: the sentence that was typed for it becomes it (the one
       // nearest where those points went); any other condenses where it lands.
       const fresh = [...starts.keys()].filter((id) => !oldStart.has(id));
@@ -493,7 +463,7 @@ export class Cloud {
       }
       if (si < spare.length) {
         const near = homesNear(g.n, (j) => [g.hx[j], g.hy[j]], (j) => g.kind[j] !== 0, spr);
-        for (; si < spare.length; si++) { const q = spare[si], t = near(old.x[q], old.y[q]); if (t >= 0) this.merge(old.x[q], old.y[q], t, spr); }
+        for (; si < spare.length; si++) { const q = spare[si], t = near(old.x[q], old.y[q]); if (t >= 0) this.merge(old.x[q], old.y[q], t, spr); else this.toNow(old.x[q], old.y[q], spr); }
       }
     }
     this.entStart = starts;
@@ -626,6 +596,12 @@ export class Cloud {
     this.spawn(x, y, 0, 0, g.hx[t], g.hy[t], k, g.a[t], g.sz[t], 1.25 + r() * 0.5, dampFor(k));
   }
 
+  /* No picture to join (nothing open): a point gathers at now and fades. */
+  toNow(x, y, r) {
+    const k = 0.03 + r() * 0.02;
+    this.spawn(x, y, 0, 0, this.cx + gauss(r) * 5, this.cy + gauss(r) * 5, k, 0.6, 1.1, 1.25 + r() * 0.5, dampFor(k));
+  }
+
   /** The opened entry breaks up and drifts off (it is done). */
   burst() {
     const g = this.detail; const r = rng(Date.now());
@@ -717,7 +693,7 @@ export class Cloud {
     const g = this.cloud;
     for (let i = 0; i < g.n; i++) {
       const kind = g.kind[i];
-      const drift = kind === 1 ? 2.2 : kind === 0 ? 2.6 : 0.9;
+      const drift = 0.9;
       let tx = g.hx[i] + Math.sin(T * 0.5 + g.ph[i]) * drift * amp, ty = g.hy[i] + Math.cos(T * 0.42 + g.ph[i] * 1.3) * drift * amp;
       if (drag && g.ent[i] === dragEi) { tx += drag.dx; ty += drag.dy; }
       const hot = hv && g.ent[i] === hiEi;

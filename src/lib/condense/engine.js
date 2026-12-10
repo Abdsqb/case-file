@@ -32,7 +32,7 @@ const INK = 'rgb(236,236,232)';
 const BG = '#050506';
 const LATE = '#FF5A4E';
 const DETAIL_CAP = 3800;
-const FREE_CAP = 6000;
+const FREE_CAP = 16000;    // as many as a screen can hand over (handoff.js CAP)
 const PEND_CAP = 2400;     // a sentence's worth of points on its way into the cloud
 const PEND_MS = 7000;      // after this, points still waiting for their entry let go
 const BANDS = 6;
@@ -59,6 +59,54 @@ export function group(cap, extra = []) {
 }
 /* Damping that stops a spring of stiffness k without a bounce. */
 export const dampFor = (k) => Math.max(0.3, 1 - 1.95 * Math.sqrt(k));
+
+/** 0 … n-1 in a random order. */
+export function shuffled(n, r) {
+  const p = new Int32Array(n);
+  for (let i = 0; i < n; i++) p[i] = i;
+  for (let i = n - 1; i > 0; i--) { const j = (r() * (i + 1)) | 0; const t = p[i]; p[i] = p[j]; p[j] = t; }
+  return p;
+}
+
+/**
+ * Where a point with no place of its own in a picture should land: the
+ * picture's homes (`at(j)` puts home j on the screen, `use(j)` says whether it
+ * counts) and back a function from (x, y) to the index of a home near there,
+ * a random one of the nearest ring of them, so the points that land spread
+ * over the nearest stretch instead of piling onto one point. -1 if none.
+ */
+export function homesNear(n, at, use, r) {
+  const C = 36, cells = new Map(), all = [];
+  const key = (cx, cy) => (cx + 4096) * 8192 + (cy + 4096);
+  const clamp = (v) => Math.max(-4000, Math.min(4000, v));
+  for (let j = 0; j < n; j++) {
+    if (!use(j)) continue;
+    const [x, y] = at(j);
+    const k = key(clamp(Math.floor(x / C)), clamp(Math.floor(y / C)));
+    let list = cells.get(k);
+    if (!list) cells.set(k, (list = []));
+    list.push(j);
+    all.push(j);
+  }
+  return (x, y) => {
+    if (!all.length) return -1;
+    const cx = clamp(Math.floor(x / C)), cy = clamp(Math.floor(y / C));
+    for (let R = 0; R <= 14; R++) {
+      let pick = -1, seen = 0;
+      const look = (dx, dy) => {
+        const list = cells.get(key(cx + dx, cy + dy));
+        if (list) for (const j of list) { seen++; if (r() * seen < 1) pick = j; }
+      };
+      if (R === 0) look(0, 0);
+      else {
+        for (let d = -R; d <= R; d++) { look(d, -R); look(d, R); }
+        for (let d = -R + 1; d < R; d++) { look(-R, d); look(R, d); }
+      }
+      if (pick >= 0) return pick;
+    }
+    return all[(r() * all.length) | 0];
+  };
+}
 
 export class Cloud {
   constructor(canvas) {
@@ -158,9 +206,13 @@ export class Cloud {
     const oldStart = this.entStart || new Map();
     this.model = model;
     const r = rng(11);
-    // Arriving from another screen of points: start every point at one of its.
+    // Arriving from another screen of points: start every point at one of its,
+    // each of its points used once before any is used twice (in a random
+    // order, so the picture comes apart and re-forms rather than sliding).
     const snap = first ? this.snap : null;
     this.snap = null;
+    const sr = rng(4517);
+    const order = snap ? shuffled(snap.n, sr) : null;
     if (snap) { this.arriveFrom = snap.frame; this.arriveAt = performance.now(); }
     const cases = model.cases;
     const scale = this.R / 400;
@@ -176,7 +228,7 @@ export class Cloud {
     const put = (x, y, a, sz, k, kind, ent) => {
       g.hx[i] = x; g.hy[i] = y; g.a[i] = a; g.sz[i] = sz; g.k[i] = k; g.d[i] = dampFor(k); g.kind[i] = kind; g.ent[i] = ent; g.ph[i] = r() * 6.283;
       // The first time, everything gathers out of a soft puff at the middle.
-      if (snap) { const j = (r() * snap.n) | 0; g.x[i] = snap.x[j]; g.y[i] = snap.y[j]; }
+      if (snap) { const j = order[i % snap.n]; g.x[i] = snap.x[j]; g.y[i] = snap.y[j]; }
       else {
         const gather = first && kind !== 0;   // the background grain is simply there
         g.x[i] = gather ? this.cx + (x - this.cx) * 0.12 + gauss(r) * 18 : x; g.y[i] = gather ? this.cy + (y - this.cy) * 0.12 + gauss(r) * 18 : y;
@@ -229,7 +281,27 @@ export class Cloud {
       put(kx, ky, 1, 3, 0.05, 4, ei);
     });
     g.n = i;
+    this.cloud = g;
+    // More points came over than the cloud has places for: the rest fly to
+    // points of it, spread over the whole of it as the others are, and join them.
+    if (snap && snap.n > g.n) {
+      for (let q = g.n; q < snap.n; q++) { const s = order[q]; this.merge(snap.x[s], snap.y[s], (sr() * g.n) | 0, sr); }
+    }
     if (keep && !first) {
+      /* An entry gone (closed, deleted, out of the filter): its points are the
+         makings of whatever is new, and any not needed fly into the nearest
+         part of the cloud and join it. Nothing simply vanishes. */
+      const spare = [];
+      for (const [id, [s0, n0]] of oldStart) {
+        // An entry that stays keeps its first points and its centre; one
+        // that shrank has some over. One that went has all of them over.
+        const kept = starts.get(id);
+        const [q0, q1] = kept ? [s0 + Math.min(n0, kept[1]), s0 + n0 - 1] : [s0, s0 + n0];
+        for (let q = q0; q <= q1 && q < old.n; q++) if (old.m[q] >= 0.03) spare.push(q);
+      }
+      const spr = rng(Date.now() ^ 0x5f3759df);
+      for (let q = spare.length - 1; q > 0; q--) { const j = (spr() * (q + 1)) | 0; const t = spare[q]; spare[q] = spare[j]; spare[j] = t; }
+      let si = 0;
       for (const [id, [s, n]] of starts) {
         const o = oldStart.get(id);
         if (!o) continue;
@@ -256,14 +328,21 @@ export class Cloud {
             for (let q = 0; q < p.n; q++) {
               if (q % Math.ceil(p.n / (p.n - n - 1)) !== 0) continue;
               const t = s + ((cr() * n) | 0);
-              this.spawn(p.x[q], p.y[q], p.vx[q], p.vy[q], g.hx[t], g.hy[t], p.k[q], p.a[q], p.sz[q], 0.5 + cr() * 0.5);
+              this.spawn(p.x[q], p.y[q], p.vx[q], p.vy[q], g.hx[t], g.hy[t], p.k[q], p.a[q], p.sz[q], 0.5 + cr() * 0.5, dampFor(p.k[q]));
             }
           }
         } else {
-          for (let j = 0; j <= n; j++) { g.x[s + j] = g.hx[s + j] + gauss(cr) * 34; g.y[s + j] = g.hy[s + j] + gauss(cr) * 34; }
+          for (let j = 0; j <= n; j++) {
+            if (si < spare.length) { const q = spare[si++]; g.x[s + j] = old.x[q]; g.y[s + j] = old.y[q]; g.vx[s + j] = old.vx[q] * 0.5; g.vy[s + j] = old.vy[q] * 0.5; }
+            else { g.x[s + j] = g.hx[s + j] + gauss(cr) * 34; g.y[s + j] = g.hy[s + j] + gauss(cr) * 34; }
+          }
         }
       }
       if (heir != null) { p.n = 0; this.pendTo = null; }
+      if (si < spare.length) {
+        const near = homesNear(g.n, (j) => [g.hx[j], g.hy[j]], (j) => g.kind[j] !== 0, spr);
+        for (; si < spare.length; si++) { const q = spare[si], t = near(old.x[q], old.y[q]); if (t >= 0) this.merge(old.x[q], old.y[q], t, spr); }
+      }
     }
     this.entStart = starts;
     this.cloud = g;
@@ -378,11 +457,20 @@ export class Cloud {
 
   /* -------------------------------- letting go ------------------------------- */
 
-  spawn(x, y, vx, vy, hx, hy, k, a, sz, life) {
+  spawn(x, y, vx, vy, hx, hy, k, a, sz, life, d = 0.93) {
     const f = this.free, i = this.freeAt;
     this.freeAt = (i + 1) % FREE_CAP;
     if (f.n < FREE_CAP) f.n++;
-    f.x[i] = x; f.y[i] = y; f.vx[i] = vx; f.vy[i] = vy; f.hx[i] = hx; f.hy[i] = hy; f.k[i] = k; f.d[i] = 0.93; f.a[i] = a; f.sz[i] = sz; f.life[i] = life;
+    f.x[i] = x; f.y[i] = y; f.vx[i] = vx; f.vy[i] = vy; f.hx[i] = hx; f.hy[i] = hy; f.k[i] = k; f.d[i] = d; f.a[i] = a; f.sz[i] = sz; f.life[i] = life;
+  }
+
+  /* A point with no place of its own in the cloud: it flies to home t, takes
+     on that point's brightness and size, and fades only once it is there, so
+     it joins the picture instead of vanishing out of it. */
+  merge(x, y, t, r) {
+    const g = this.cloud, k = 0.03 + r() * 0.02;
+    // Landed (within a few px) by ~0.56s; the fade starts at 0.65s at the earliest.
+    this.spawn(x, y, 0, 0, g.hx[t], g.hy[t], k, g.a[t], g.sz[t], 1.25 + r() * 0.5, dampFor(k));
   }
 
   /** The opened entry breaks up and drifts off (it is done). */
@@ -508,13 +596,16 @@ export class Cloud {
 
     // What has been let go.
     const f = this.free; const dt = 1 / 60;
+    let alive = 0;
     for (let i = 0; i < f.n; i++) {
       if (f.life[i] <= 0) { f.m[i] = 0; continue; }
+      alive++;
       f.vx[i] = f.vx[i] * f.d[i] + (f.hx[i] - f.x[i]) * f.k[i]; f.vy[i] = f.vy[i] * f.d[i] + (f.hy[i] - f.y[i]) * f.k[i];
       f.x[i] += f.vx[i]; f.y[i] += f.vy[i];
       f.life[i] = Math.max(0, f.life[i] - dt);
       f.m[i] = f.a[i] * Math.min(1, f.life[i] / 0.6);
     }
+    if (f.n && !alive) { f.n = 0; this.freeAt = 0; }
 
     // A sentence on its way in.
     const p = this.pend;

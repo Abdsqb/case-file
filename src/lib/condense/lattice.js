@@ -9,7 +9,8 @@
  *
  * Arriving from the dashboard, the cloud's own points (lib/condense/handoff.js)
  * spring from where they were into these lines while the square frame
- * stretches into this one; points left over drift off and fade. Changing the
+ * stretches into this one; points left over fly to points of these lines and
+ * join them (see below). Changing the
  * layout (another month, the class week) moves the same points to the new
  * lines, so one grid re-forms into the next.
  *
@@ -20,17 +21,23 @@
  *   - `key` on a line, node (third element) or patch: on the next layout its
  *     points go to the item with the same key, wherever it moved, so a card
  *     that grows as it is written in does not send every point after it
- *     across the board. A keyed item that is new condenses where it lands;
- *     one that is gone leaves its points to drift and fade.
+ *     across the board. A keyed item that is gone gives its points to the
+ *     items that are new (another case opened: the last one's points become
+ *     this one's).
+ *
+ * No point simply vanishes in a morph. Every point handed over, or left over
+ * by a layout, is used once before any is used twice; and what a picture has
+ * no place for flies to a point of it, takes on that point's brightness and
+ * size, and fades only once it has landed there, so it joins the picture.
  */
 
-import { ARRIVE_MS, dampFor, easeOut, gauss, group, rng, ruledRect } from './engine.js';
+import { ARRIVE_MS, dampFor, easeOut, gauss, group, homesNear, rng, ruledRect, shuffled } from './engine.js';
 import { collect, take } from './handoff.js';
 
 const INK = 'rgb(236,236,232)';
 const BG = '#050506';
 const BANDS = 6;
-const FREE_CAP = 9000;
+const FREE_CAP = 16000;    // as many as a screen can hand over (handoff.js CAP)
 const lerp = (a, b, t) => a + (b - a) * t;
 
 export class Lattice {
@@ -172,19 +179,20 @@ export class Lattice {
     // Where each point starts.
     const now = performance.now();
     if (snap) {
-      // From the screen before: every point starts at one of its points.
+      // From the screen before: every point starts at one of its points, each
+      // of them used once before any is used twice, in a random order so the
+      // picture comes apart and re-forms rather than sliding.
+      const sr = rng(4517), order = shuffled(snap.n, sr);
       for (let j = 0; j < g.n; j++) {
-        const s = (r() * snap.n) | 0;
+        const s = order[j % snap.n];
         if (this.onBoard(g.kind[j])) [g.x[j], g.y[j]] = this.toBoard(snap.x[s], snap.y[s]);
         else { g.x[j] = snap.x[s]; g.y[j] = snap.y[s]; }
       }
-      // What this layout has no room for drifts off and fades.
-      const spare = Math.min(FREE_CAP, Math.max(0, snap.n - g.n));
-      const cx = (snap.frame.x0 + snap.frame.x1) / 2, cy = (snap.frame.y0 + snap.frame.y1) / 2;
-      for (let j = 0; j < spare; j++) {
-        const s = (r() * snap.n) | 0, x = snap.x[s], y = snap.y[s];
-        const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy) || 1, out = 90 + r() * 320;
-        this.spawn(x, y, 0, 0, x + (dx / d) * out, y + (dy / d) * out, 0.006 + r() * 0.012, snap.a[s], snap.sz[s], 0.6 + r() * 0.9);
+      // More came over than this picture has places for: the rest fly to
+      // points of it, spread over the whole of it as the others are, and join.
+      if (snap.n > g.n) {
+        const homes = this.homesOf(g, frame);
+        if (homes.length) for (let q = g.n; q < snap.n; q++) { const s = order[q]; this.merge(g, homes[(sr() * homes.length) | 0], snap.x[s], snap.y[s], sr); }
       }
       this.from = snap.frame; this.fromAt = now;
     } else if (first) {
@@ -205,27 +213,37 @@ export class Lattice {
         if (o && o[1] > 0) for (let q = 0; q < n; q++) src[s0 + q] = o[0] + Math.min(o[1] - 1, Math.floor((q * o[1]) / n));
         else if (keyed) for (let q = 0; q < n; q++) born[s0 + q] = 1;
       }
+      // The old points nothing above takes (an item gone, a line shorter,
+      // fewer lines): the makings of what is new, in a random order.
+      const used = new Uint8Array(old.n);
+      for (let j = 0; j < g.n; j++) if (!born[j]) used[src[j]] = 1;
+      const spare = [];
+      for (let s = 0; s < old.n; s++) if (!used[s] && old.m[s] >= 0.03) spare.push(s);
+      for (let q = spare.length - 1; q > 0; q--) { const t = (r() * (q + 1)) | 0; const v = spare[q]; spare[q] = spare[t]; spare[t] = v; }
+      let si = 0;
       for (let j = 0; j < g.n; j++) {
-        if (born[j]) { g.x[j] = g.hx[j] + gauss(r) * 26; g.y[j] = g.hy[j] + gauss(r) * 26; g.vx[j] = 0; g.vy[j] = 0; continue; }
-        const s = src[j], nb = this.onBoard(g.kind[j]);
+        const nb = this.onBoard(g.kind[j]);
+        let s;
+        if (born[j]) {
+          // New: made of a point that went, or, with none left, condensing where it lands.
+          if (si >= spare.length) { g.x[j] = g.hx[j] + gauss(r) * 26; g.y[j] = g.hy[j] + gauss(r) * 26; g.vx[j] = 0; g.vy[j] = 0; continue; }
+          s = spare[si++];
+        } else s = src[j];
         // Board to board stays put; anything else goes by where it was last drawn.
         let x, y;
         if (nb && old.onB && old.kind[s] !== 0) { x = old.x[s]; y = old.y[s]; }
         else if (nb) [x, y] = this.toBoard(old.sx[s], old.sy[s]);
         else { x = old.sx[s]; y = old.sy[s]; }
-        g.x[j] = x; g.y[j] = y; g.vx[j] = old.vx[s] * 0.5; g.vy[j] = old.vy[s] * 0.5;
+        g.x[j] = x; g.y[j] = y;
+        if (born[j] && nb !== (old.onB && old.kind[s] !== 0)) { g.vx[j] = 0; g.vy[j] = 0; }
+        else { g.vx[j] = old.vx[s] * 0.5; g.vy[j] = old.vy[s] * 0.5; }
       }
-      // What is gone drifts a little and fades.
-      if (keyed) {
-        for (const [key, [s0, n]] of this.ranges) {
-          if (ranges.has(key)) continue;
-          for (let q = 0; q < n; q++) {
-            const s = s0 + q;
-            if (s >= old.n || old.m[s] < 0.03) continue;
-            const x = old.sx[s], y = old.sy[s];
-            this.spawn(x, y, gauss(r) * 0.6, gauss(r) * 0.6, x + gauss(r) * 30, y + gauss(r) * 30, 0.004, old.m[s], old.sz[s], 0.35 + r() * 0.4);
-          }
-        }
+      // Still more than is needed: each flies into the nearest part of the
+      // picture and joins it.
+      if (si < spare.length) {
+        const homes = this.homesOf(g, frame);
+        const near = homesNear(homes.length, (q) => this.homeOnScreen(g, homes[q]), () => true, r);
+        for (; si < spare.length; si++) { const s = spare[si], q = near(old.sx[s], old.sy[s]); if (q >= 0) this.merge(g, homes[q], old.sx[s], old.sy[s], r); }
       }
       const cur = this.frameNow(now);
       if (cur && (Math.abs(cur.x0 - frame.x0) + Math.abs(cur.y0 - frame.y0) + Math.abs(cur.x1 - frame.x1) + Math.abs(cur.y1 - frame.y1) > 1)) { this.from = cur; this.fromAt = now; }
@@ -240,11 +258,36 @@ export class Lattice {
     this.rect = frame;
   }
 
-  spawn(x, y, vx, vy, hx, hy, k, a, sz, life) {
+  spawn(x, y, vx, vy, hx, hy, k, a, sz, life, d = 0.93) {
     const f = this.free, i = this.freeAt;
     this.freeAt = (i + 1) % FREE_CAP;
     if (f.n < FREE_CAP) f.n++;
-    f.x[i] = x; f.y[i] = y; f.vx[i] = vx; f.vy[i] = vy; f.hx[i] = hx; f.hy[i] = hy; f.k[i] = k; f.d[i] = 0.93; f.a[i] = a; f.sz[i] = sz; f.life[i] = life;
+    f.x[i] = x; f.y[i] = y; f.vx[i] = vx; f.vy[i] = vy; f.hx[i] = hx; f.hy[i] = hy; f.k[i] = k; f.d[i] = d; f.a[i] = a; f.sz[i] = sz; f.life[i] = life;
+  }
+
+  /** Home j of group g, where it is drawn on the screen. */
+  homeOnScreen(g, j) { return this.onBoard(g.kind[j]) ? this.toScreen(g.hx[j], g.hy[j]) : [g.hx[j], g.hy[j]]; }
+
+  /* The homes a stray point may join: all of them, but on a board only those
+     inside the frame, where they can be seen. */
+  homesOf(g, frame) {
+    const out = [];
+    for (let j = 0; j < g.n; j++) {
+      if (this.view && g.kind[j] !== 0) {
+        const [x, y] = this.homeOnScreen(g, j);
+        if (x < frame.x0 || x > frame.x1 || y < frame.y0 || y > frame.y1) continue;
+      }
+      out.push(j);
+    }
+    return out;
+  }
+
+  /* A point with no place of its own: it flies from (x, y) to home t, takes on
+     that point's brightness and size, and fades only once it is there. */
+  merge(g, t, x, y, r) {
+    const [hx, hy] = this.homeOnScreen(g, t), k = 0.03 + r() * 0.02;
+    // Landed (within a few px) by ~0.56s; the fade starts at 0.65s at the earliest.
+    this.spawn(x, y, 0, 0, hx, hy, k, g.a[t], g.sz[t], 1.25 + r() * 0.5, dampFor(k));
   }
 
   /** The page turns: every line is pushed the way it went and springs back. */

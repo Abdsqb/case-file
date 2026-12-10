@@ -121,35 +121,24 @@ function curve(A, B, side) {
 const onCurve = (c, u) => { const w = 1 - u; return [w * w * c.ax + 2 * w * u * c.cx + u * u * c.bx, w * w * c.ay + 2 * w * u * c.cy + u * u * c.by]; };
 
 /**
- * An entry as a small constellation, a synapse: m nodes inside radius R (the
- * first at its middle), each linked to the nearest one placed before it and
- * some to their neighbour round the ring, every link a curve. Seeded by the
- * entry, so it keeps its shape from one visit to the next.
+ * An entry as a small synapse: a node at its middle and two or three more
+ * round it, each joined to the middle by a curve (and, with three, two of
+ * them now and then to each other). Seeded by the entry, so it keeps its
+ * shape from one visit to the next.
  */
-function synapse(r, m, R) {
-  const V = [[0, 0]];
-  for (let k = 1; k < m; k++) { const a = ((k - 1) / (m - 1)) * 6.283 + r() * 0.8, d = (0.5 + r() * 0.5) * R; V.push([Math.cos(a) * d, Math.sin(a) * d]); }
-  const E = [], has = new Set(), deg = new Array(m).fill(0);
-  const add = (a, b) => {
-    const key = Math.min(a, b) * 64 + Math.max(a, b);
-    if (a === b || has.has(key)) return;
-    has.add(key); deg[a]++; deg[b]++;
-    E.push(curve(V[a], V[b], E.length % 2 ? 1 : -1));
-  };
+function synapse(r, R) {
+  const m = r() < 0.5 ? 3 : 4, a0 = r() * 6.283, V = [[0, 0]], E = [];
   for (let k = 1; k < m; k++) {
-    let bj = 0, bd = Infinity;
-    for (let j = 0; j < k; j++) { const d = Math.hypot(V[k][0] - V[j][0], V[k][1] - V[j][1]); if (d < bd) { bd = d; bj = j; } }
-    add(bj, k);
+    const a = a0 + ((k - 1) / (m - 1)) * 6.283 + (r() - 0.5) * 0.9, d = (0.65 + r() * 0.3) * R;
+    V.push([Math.cos(a) * d, Math.sin(a) * d]);
+    E.push(curve(V[0], V[k], E.length % 2 ? 1 : -1));
   }
-  for (let k = 1; k < m; k++) if (r() < 0.45) add(k, (k % (m - 1)) + 1);
-  return { V, E, deg, len: E.reduce((t, c) => t + c.len, 0) };
+  if (m === 4 && r() < 0.6) E.push(curve(V[1], V[2], E.length % 2 ? 1 : -1));
+  return { V, E, len: E.reduce((t, c) => t + c.len, 0) };
 }
 
-/* The node of a synapse that faces a direction. */
-const facing = (V, ux, uy) => V.reduce((b, v) => (v[0] * ux + v[1] * uy > b[0] * ux + b[1] * uy ? v : b), V[0]);
-
-/* Entries of one case, joined nearest first (a tree), each link running
-   between the nodes of the two that face one another. */
+/* Entries of one case, joined nearest first (a tree) by curves that start
+   just outside each one. */
 function caseLinks(entries, knots) {
   const by = new Map();
   entries.forEach((e, i) => { const k = e.caseId ?? e.caseName; if (!by.has(k)) by.set(k, []); by.get(k).push(i); });
@@ -161,11 +150,10 @@ function caseLinks(entries, knots) {
       for (const a of inT) for (const b of rest) { const d = Math.hypot(knots[a].kx - knots[b].kx, knots[a].ky - knots[b].ky); if (!best || d < best[2]) best = [a, b, d]; }
       const [a, b, d] = best;
       rest.delete(b); inT.push(b);
-      const A = knots[a], B = knots[b], ux = (B.kx - A.kx) / (d || 1), uy = (B.ky - A.ky) / (d || 1);
-      const va = facing(A.syn.V, ux, uy), vb = facing(B.syn.V, -ux, -uy);
-      const P = [A.kx + va[0], A.ky + va[1]], Q = [B.kx + vb[0], B.ky + vb[1]];
-      if (Math.hypot(Q[0] - P[0], Q[1] - P[1]) < 8) continue;
-      out.push({ ...curve(P, Q, (a + b) % 2 ? 1 : -1), a, b });
+      const A = knots[a], B = knots[b];
+      if (d < A.R + B.R + 8) continue;
+      const ux = (B.kx - A.kx) / d, uy = (B.ky - A.ky) / d;
+      out.push({ ...curve([A.kx + ux * (A.R + 3), A.ky + uy * (A.R + 3)], [B.kx - ux * (B.R + 3), B.ky - uy * (B.R + 3)], 1), a, b });
     }
   }
   return out;
@@ -281,27 +269,24 @@ export class Cloud {
     const scale = this.R / 400;
     const area = (this.w * this.h) / (1280 * 800);
 
-    const want = model.entries.reduce((s, e) => s + e.size * 4.8, 0);
-    const knotScale = want > 6400 ? 6400 / want : 1;
-    const haze = 1500;          // sparse: the points are at the entries, not between them
+    // Background dust: sparse, and the points are at the entries, not between them.
+    const haze = 450, warmth = 126;
     const grain = Math.round(900 * area);
-    // Each entry is a synapse (above): its weight goes into its nodes, and its
-    // lines are as long as its shape makes them.
+    // Each entry is a small synapse (above), as wide as the entry is big.
     const knots = model.entries.map((e) => {
       const kr = rng(hash(e.id));
-      const n0 = Math.max(24, Math.round(e.size * 4.8 * knotScale));
       const R = (6 + Math.sqrt(e.size) * 0.95) * scale * 2.1;
-      const syn = synapse(kr, Math.max(3, Math.min(8, Math.round(n0 / 26) + 2)), R);
+      const syn = synapse(kr, R);
       const [kx, ky] = this.polar(e.angle, e.rn);
-      return { kr, R, syn, kx, ky, nodes: Math.max(syn.V.length * 5, Math.round(n0 * 0.55)), lines: Math.round(syn.len * LINE.per) };
+      return { kr, R, syn, kx, ky, nodes: syn.V.length * 6 + Math.round(R * 0.8), lines: Math.round(syn.len * LINE.per) };
     });
     const links = caseLinks(model.entries, knots);
     const linkLen = links.reduce((t, c) => t + c.len, 0);
     const linkPer = Math.min(LINE.per, 3000 / (linkLen || 1));   // a guard: a few thousand points at most
     const linkN = links.map((c) => Math.max(2, Math.round(c.len * linkPer)));
     const linkTotal = linkN.reduce((t, n) => t + n, 0);
-    const total = grain + haze + 420 + knots.reduce((t, k) => t + k.nodes + k.lines + 1, 0) + linkTotal + 8;
-    const g = group(total, ['kind', 'ent', 'br', 'la', 'lb']);
+    const total = grain + haze + warmth + knots.reduce((t, k) => t + k.nodes + k.lines + 1, 0) + linkTotal + 8;
+    const g = group(total, ['kind', 'ent', 'la', 'lb']);
     let i = 0;
     const put = (x, y, a, sz, k, kind, ent) => {
       g.hx[i] = x; g.hy[i] = y; g.a[i] = a; g.sz[i] = sz; g.k[i] = k; g.d[i] = dampFor(k); g.kind[i] = kind; g.ent[i] = ent; g.ph[i] = r() * 6.283;
@@ -337,36 +322,31 @@ export class Cloud {
       j++;
     }
     // A faint warmth at the middle, where now is.
-    for (let j = 0; j < 420; j++) { const [x, y] = this.polar(r() * 360, Math.abs(gauss(r)) * 0.07); put(x, y, 0.2 + r() * 0.45, 0.8 + r() * 0.9, 0.04, 2, -1); }
+    for (let j = 0; j < warmth; j++) { const [x, y] = this.polar(r() * 360, Math.abs(gauss(r)) * 0.07); put(x, y, 0.2 + r() * 0.45, 0.8 + r() * 0.9, 0.04, 2, -1); }
 
     this.pos = new Map(); this.knotR = new Map(); this.entIndex = new Map(); this.lateIds = [];
     const starts = new Map();
     model.entries.forEach((e, ei) => {
       const { kr, R, syn, kx, ky, nodes, lines } = knots[ei];
-      const { V, deg } = syn;
+      const { V } = syn;
       this.pos.set(e.id, [kx, ky]);
       this.entIndex.set(e.id, ei);
       if (e.dayDiff != null && e.dayDiff < 0) this.lateIds.push(e.id);
       this.knotR.set(e.id, R);
       starts.set(e.id, [i, nodes + lines]);
       const dim = e.due == null ? 0.6 : 1;
-      // Its nodes: tight stars, bigger and brighter the more lines meet there,
-      // the middle one the most. Each breathes on its own (frame()).
-      const w = (v) => 1 + deg[v] + (v === 0 ? 2 : 0);
-      let wsum = 0; for (let v = 0; v < V.length; v++) wsum += w(v);
+      // Its nodes: crisp stars, the middle one with twice the points of the others.
+      const sv = Math.max(0.45, 0.05 * R);
       for (let j = 0; j < nodes; j++) {
-        let x = kr() * wsum, v = 0;
-        for (; v < V.length - 1; v++) { x -= w(v); if (x <= 0) break; }
-        const sv = Math.max(0.8, (0.03 + 0.016 * deg[v]) * R);
-        put(kx + V[v][0] + gauss(kr) * sv, ky + V[v][1] + gauss(kr) * sv, Math.min(1, (0.5 + 0.1 * deg[v]) * (0.7 + 0.45 * kr())) * dim, 0.8 + kr() * 1.1, 0.025 + kr() * 0.03, 3, ei);
-        g.br[i - 1] = 1 + v * 1.7 + ei * 0.61;
+        const k = j % (V.length + 1), v = k === V.length ? 0 : k;
+        put(kx + V[v][0] + gauss(kr) * sv, ky + V[v][1] + gauss(kr) * sv, (v === 0 ? 1 : 0.85) * (0.85 + 0.15 * kr()) * dim, 1.2 + kr() * 0.4, 0.025 + kr() * 0.03, 3, ei);
       }
       // Its lines.
       for (let j = 0; j < lines; j++) {
         let x = kr() * syn.len, c = syn.E[0];
         for (const q of syn.E) { c = q; x -= q.len; if (x <= 0) break; }
         const [px, py] = onCurve(c, kr());
-        put(kx + px + gauss(kr) * 0.3, ky + py + gauss(kr) * 0.3, LINE.a * (0.8 + 0.2 * kr()) * dim, 0.85 + kr() * 0.5, 0.025 + kr() * 0.02, 3, ei);
+        put(kx + px + gauss(kr) * 0.3, ky + py + gauss(kr) * 0.3, LINE.a * (0.8 + 0.2 * kr()) * dim, 0.9 + kr() * 0.3, 0.025 + kr() * 0.02, 3, ei);
       }
       put(kx, ky, 1, 3, 0.05, 4, ei);
     });
@@ -377,7 +357,7 @@ export class Cloud {
       const dim = model.entries[c.a].due == null && model.entries[c.b].due == null ? 0.6 : 1;
       for (let j = 0; j < linkN[li]; j++) {
         const [px, py] = onCurve(c, lr());
-        put(px + gauss(lr) * 0.3, py + gauss(lr) * 0.3, LINE.a * (0.8 + 0.2 * lr()) * dim, 0.85 + lr() * 0.5, 0.025 + lr() * 0.02, 5, -1);
+        put(px + gauss(lr) * 0.3, py + gauss(lr) * 0.3, LINE.a * (0.8 + 0.2 * lr()) * dim, 0.9 + lr() * 0.3, 0.025 + lr() * 0.02, 5, -1);
         g.la[i - 1] = c.a + 1; g.lb[i - 1] = c.b + 1;
       }
     });
@@ -688,7 +668,6 @@ export class Cloud {
       g.vx[i] = g.vx[i] * g.d[i] + (tx - g.x[i]) * g.k[i]; g.vy[i] = g.vy[i] * g.d[i] + (ty - g.y[i]) * g.k[i];
       g.x[i] += g.vx[i]; g.y[i] += g.vy[i];
       let a = g.a[i] * this.cloudDim;
-      if (g.br[i]) a *= 1 - 0.22 * amp * (0.5 + 0.5 * Math.sin(T * 1.5 + g.br[i]));
       if (lk && drag && (ends[0] === dragEi || ends[1] === dragEi)) a *= 0.1;
       if (hv) a = hot ? Math.min(1, a + (Math.min(1, a * 1.6 + 0.12) - a) * hv) : lk && (ends[0] === hiEi || ends[1] === hiEi) ? a : a * (1 - HOVER_DIM * hv);
       if (L.on > 0.01) { const d = Math.hypot(g.x[i] - L.x, g.y[i] - L.y); if (d < L.r) a = a + (g.a[i] - a) * L.on; }

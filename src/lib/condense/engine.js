@@ -856,9 +856,11 @@ export class Cloud {
         ctx.moveTo(ax + (bx - ax) * ua, ay + (by - ay) * ua); ctx.lineTo(bx - (bx - ax) * ub, by - (by - ay) * ub);
       }
       ctx.stroke();
-      // Brackets and leaders.
-      for (const id of tr) {
-        ctx.strokeStyle = `rgba(236,236,232,${(id === hk ? 1 : 0.92 * back) * fieldA})`;
+      // Brackets and leaders. A hovered knot that is not tracked shows its own
+      // while the mouse is on it, fading with the hover.
+      const peek = hk != null && this.hover > 0.02 && !tr.includes(hk);
+      for (const id of peek ? [...tr, hk] : tr) {
+        ctx.strokeStyle = `rgba(236,236,232,${(id === hk ? (peek ? this.hover : 1) : 0.92 * back) * fieldA})`;
         const [x, y] = this.nodeOf(id); const s = this.trackSize(id);
         bracket(ctx, x - s / 2, y - s / 2, s, s, 7);
         const right = this.leaderRight(id);
@@ -866,12 +868,6 @@ export class Cloud {
         const ly = sy - 18 + (this.labelDy.get(id) || 0);
         ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + (right ? 16 : -16), ly); const lx = 30 + (this.labelDx.get(id) || 0);
         ctx.lineTo(sx + (right ? lx : -lx), ly); ctx.stroke();
-      }
-      // The hovered knot, if it has no bracket of its own, gets a faint one.
-      if (hk != null && this.hover > 0.02 && !tr.includes(hk)) {
-        const [x, y] = this.nodeOf(hk); const s = this.trackSize(hk);
-        ctx.strokeStyle = `rgba(236,236,232,${0.7 * this.hover * fieldA})`;
-        bracket(ctx, x - s / 2, y - s / 2, s, s, 6);
       }
       // A late entry carries one red dot.
       ctx.fillStyle = LATE;

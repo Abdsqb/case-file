@@ -94,6 +94,33 @@ function offsetText(e, now) {
   if (hours < 24) return `+${Math.max(1, Math.round(hours))}H`;
   return `+${e.dayDiff}D`;
 }
+/* A tracker's name tries a few places (either side, nudged up or down) and takes
+   the one that covers no name already placed, no other bracket and stays on the
+   screen. Sets it.right, ax, ax0, top, x0, x1. */
+function placeTag(it, placed, boxes, w) {
+  const tw = TAG_CH * Math.min(30, it.e.title.length + 4);
+  let best = null;
+  for (const right of [it.right, !it.right]) {
+    for (const dy of [0, 28, -28, 56, -56, 84]) {
+      const top = it.top0 + dy;
+      const base = right ? it.x + it.s / 2 + 34 : it.x - it.s / 2 - 34;
+      let ax = base;
+      for (const b of boxes) {
+        if (b.id === it.e.id || b.y1 < top || b.y0 > top + 23) continue;
+        const x0 = right ? ax : ax - tw, x1 = right ? ax + tw : ax;
+        if (x0 < b.x1 && x1 > b.x0) ax = right ? b.x1 + 4 : b.x0 - 4;
+      }
+      const x0 = right ? ax : ax - tw, x1 = right ? ax + tw : ax;
+      let cost = Math.abs(dy) * 0.6 + Math.abs(ax - base) * 0.3 + (right === it.right ? 0 : 30);
+      if (x0 < 12 || x1 > w - 12) cost += 1000;
+      if (top < 70) cost += 1000;
+      for (const p of placed) if (x0 < p.x1 && x1 > p.x0 && top < p.top + 27 && top + 27 > p.top) cost += 500;
+      if (!best || cost < best.cost) best = { cost, right, ax, base, top, x0, x1 };
+    }
+  }
+  it.right = best.right; it.ax = best.ax; it.ax0 = best.base; it.top = best.top; it.x0 = best.x0; it.x1 = best.x1;
+}
+
 function agoText(ms, now) {
   if (!ms) return '';
   const days = Math.floor((now - ms) / DAY);
@@ -497,54 +524,45 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const dateText = new Date(now).toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short' }).toUpperCase();
 
   // Tracker names, kept from landing on top of one another.
+  const tagItem = (e) => {
+    const [x, y] = cloud.knotOf(e.id);
+    const s = cloud.trackSize(e.id);
+    // Names lean away from the middle, unless that runs them off the screen.
+    const tw = TAG_CH * Math.min(30, e.title.length + 4);
+    let right = x >= cloud.cx - 4;
+    if (right && x + s / 2 + 34 + tw > size.w - 12) right = false;
+    else if (!right && x - s / 2 - 34 - tw < 12) right = true;
+    return { e, x, s, right, ax: right ? x + s / 2 + 34 : x - s / 2 - 34, top: y - s / 2 - 23, top0: y - s / 2 - 23, num: model.entries.indexOf(e) + 1 };
+  };
+  const tagBox = (e) => { const [x, y] = cloud.knotOf(e.id); const s = cloud.trackSize(e.id); return { id: e.id, x0: x - s / 2 - 8, x1: x + s / 2 + 8, y0: y - s / 2, y1: y + s / 2 }; };
   const trackLabels = useMemo(() => {
     if (!ready) return [];
     const placed = [];
-    const items = tracked.map((e) => {
-      const [x, y] = cloud.knotOf(e.id);
-      const s = cloud.trackSize(e.id);
-      // Names lean away from the middle, unless that runs them off the screen.
-      const tw = TAG_CH * Math.min(30, e.title.length + 4);
-      let right = x >= cloud.cx - 4;
-      if (right && x + s / 2 + 34 + tw > size.w - 12) right = false;
-      else if (!right && x - s / 2 - 34 - tw < 12) right = true;
-      return { e, x, s, right, ax: right ? x + s / 2 + 34 : x - s / 2 - 34, top: y - s / 2 - 23, top0: y - s / 2 - 23, num: model.entries.indexOf(e) + 1 };
-    }).sort((a, b) => a.top - b.top);
-    const boxes = tracked.map((e) => { const [x, y] = cloud.knotOf(e.id); const s = cloud.trackSize(e.id); return { id: e.id, x0: x - s / 2 - 8, x1: x + s / 2 + 8, y0: y - s / 2, y1: y + s / 2 }; });
-    // Each name tries a few places (either side, nudged up or down) and takes the
-    // one that covers no other name, no other bracket and stays on the screen.
-    for (const it of items) {
-      const tw = TAG_CH * Math.min(30, it.e.title.length + 4);
-      let best = null;
-      for (const right of [it.right, !it.right]) {
-        for (const dy of [0, 28, -28, 56, -56, 84]) {
-          const top = it.top0 + dy;
-          const base = right ? it.x + it.s / 2 + 34 : it.x - it.s / 2 - 34;
-          let ax = base;
-          for (const b of boxes) {
-            if (b.id === it.e.id || b.y1 < top || b.y0 > top + 23) continue;
-            const x0 = right ? ax : ax - tw, x1 = right ? ax + tw : ax;
-            if (x0 < b.x1 && x1 > b.x0) ax = right ? b.x1 + 4 : b.x0 - 4;
-          }
-          const x0 = right ? ax : ax - tw, x1 = right ? ax + tw : ax;
-          let cost = Math.abs(dy) * 0.6 + Math.abs(ax - base) * 0.3 + (right === it.right ? 0 : 30);
-          if (x0 < 12 || x1 > size.w - 12) cost += 1000;
-          if (top < 70) cost += 1000;
-          for (const p of placed) if (x0 < p.x1 && x1 > p.x0 && top < p.top + 27 && top + 27 > p.top) cost += 500;
-          if (!best || cost < best.cost) best = { cost, right, ax, base, top, x0, x1 };
-        }
-      }
-      it.right = best.right; it.ax = best.ax; it.ax0 = best.base; it.top = best.top; it.x0 = best.x0; it.x1 = best.x1;
-      placed.push(it);
-    }
+    const items = tracked.map(tagItem).sort((a, b) => a.top - b.top);
+    const boxes = tracked.map(tagBox);
+    for (const it of items) { placeTag(it, placed, boxes, size.w); placed.push(it); }
     return items;
   }, [ready, tracked, plotted, model]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A hovered entry that is not tracked shows its tracker while the mouse is on it.
+  const hoverLabel = useMemo(() => {
+    if (!ready || hotId == null || mode !== 'field' || tracked.some((e) => e.id === hotId)) return null;
+    const e = model.entries.find((x) => x.id === hotId);
+    if (!e) return null;
+    const it = tagItem(e);
+    placeTag(it, trackLabels, [...tracked, e].map(tagBox), size.w);
+    return it;
+  }, [ready, hotId, mode, tracked, trackLabels, model]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Kept after the mouse leaves, so the bracket's leader holds still while it fades.
+  const lastHoverTag = useRef(null);
+  if (hoverLabel) lastHoverTag.current = hoverLabel;
   useEffect(() => {
     if (!cloud) return;
-    cloud.labelDy = new Map(trackLabels.map((t) => [t.e.id, t.top - t.top0]));
-    cloud.labelSide = new Map(trackLabels.map((t) => [t.e.id, t.right]));
-    cloud.labelDx = new Map(trackLabels.map((t) => [t.e.id, Math.abs(t.ax - t.ax0)]));
-  }, [trackLabels, cloud]);
+    const all = lastHoverTag.current && !trackLabels.some((t) => t.e.id === lastHoverTag.current.e.id) ? [...trackLabels, lastHoverTag.current] : trackLabels;
+    cloud.labelDy = new Map(all.map((t) => [t.e.id, t.top - t.top0]));
+    cloud.labelSide = new Map(all.map((t) => [t.e.id, t.right]));
+    cloud.labelDx = new Map(all.map((t) => [t.e.id, Math.abs(t.ax - t.ax0)]));
+  }, [trackLabels, hoverLabel, cloud]);
 
   // Ring names step aside for trackers' names.
   const clearOfTracks = (x, y, w) => !trackLabels.some((t) => {
@@ -620,7 +638,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       ) : null}
 
       {/* Trackers' names. */}
-      {ready && (mode === 'field' || mode === 'look') ? trackLabels.map((t) => (
+      {ready && (mode === 'field' || mode === 'look') ? (hoverLabel ? [...trackLabels, hoverLabel] : trackLabels).map((t) => (
         <button
           type="button"
           key={t.e.id}

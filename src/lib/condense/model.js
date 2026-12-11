@@ -1,8 +1,8 @@
 /**
  * model.js — what the Now screen shows, worked out from the cases.
  *
- * The cloud is a map with three rules: the middle is now, the distance out is
- * how long until an entry is due, and the direction is its case. The queue is
+ * The cloud is a map with three rules: the left edge is now, the distance to
+ * the right is how long until an entry is due, and the lane is its case. The queue is
  * the order entries come forward in: late first, then by when they are due,
  * then the undated ones. Nothing here draws; views/Condense.jsx and engine.js
  * read what it returns.
@@ -49,8 +49,8 @@ export function dueText(entry, now) {
 }
 
 /**
- * How far out from now an entry sits, 0 the middle and 1 the frame's edge.
- * Late entries crowd the hot middle; the rest spread by the square root of
+ * How far out from now an entry sits, 0 the left edge (now) and 1 the right.
+ * Late entries crowd up against now; the rest spread by the square root of
  * the time left, so this week has room and next month still fits.
  */
 export function rnFor(due, now, dayDiff) {
@@ -62,7 +62,7 @@ export function rnFor(due, now, dayDiff) {
 export const EDGE_DAYS = Math.round(((0.92 - 0.17) / 0.165) ** 2 - 0.15);
 
 /**
- * → { cases: [{ id, name, color, angle }], entries: [...queue order], forToday }
+ * → { cases: [{ id, name, color, angle, lane }], entries: [...queue order], forToday }
  * `overrides` is what this screen has changed and the server has not yet
  * sent back: { [taskId]: { completed?, dueDate? } }.
  */
@@ -72,7 +72,7 @@ export function buildModel(projects, now, overrides = {}) {
   const rootOf = (p) => { let cur = p; const seen = new Set(); while (cur && cur.parentId && byId.has(cur.parentId) && !seen.has(cur.id)) { seen.add(cur.id); cur = byId.get(cur.parentId); } return cur; };
   const roots = list.filter((p) => !p.parentId).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
   const n = Math.max(1, roots.length);
-  const cases = roots.map((p, i) => ({ id: p.id, name: p.name, color: caseColor(p.id), angle: 205 + (i * 360) / n }));
+  const cases = roots.map((p, i) => ({ id: p.id, name: p.name, color: caseColor(p.id), angle: 205 + (i * 360) / n, lane: i }));
   const caseById = new Map(cases.map((c) => [c.id, c]));
   const sector = 360 / n;
   const today = startOfDay(now);
@@ -95,7 +95,7 @@ export function buildModel(projects, now, overrides = {}) {
       const title = String(o.title ?? t.title ?? '').trim() || 'Untitled';
       const steps = subs.length;
       const stepsDone = subs.filter((s) => s.completed).length;
-      // Distance out: late entries sit in the hot middle, the rest by time left.
+      // Distance out: late entries sit up against now, the rest by time left.
       const rn = due == null ? 0.94 + hash01(`${t.id}r`) * 0.04 : rnFor(due, now, dayDiff);
       const jitter = (hash01(t.id) - 0.5) * Math.min(sector * 0.55, 50);
       entries.push({
@@ -114,6 +114,8 @@ export function buildModel(projects, now, overrides = {}) {
         stepsDone,
         subs,
         angle: kase.angle + jitter,
+        lane: kase.lane,
+        drift: hash01(t.id) - 0.5,          // where in its lane, top to bottom
         rn,
         size: Math.min(220, 36 + Math.min(title.length, 80) * 1.1 + steps * 22),
       });

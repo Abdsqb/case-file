@@ -2,7 +2,7 @@
  * Condense.jsx — the cloud, which is the dashboard.
  *
  * The archive as one field of points in a square frame (lib/condense/engine.js):
- * now down the left edge, time until due to the right, a lane per case.
+ * the middle is now, distance out is time until due, direction is the case.
  * High-priority entries carry trackers joined by lines.
  *
  *   tap a cloud      zoom into it: its own cloud, its steps as smaller clouds
@@ -96,10 +96,9 @@ function offsetText(e, now) {
 }
 /* A tracker's name tries a few places (either side, nudged up or down) and takes
    the one that covers no name already placed, no other bracket and stays on the
-   screen, and better inside the frame (fx0..fx1) than out over the columns
-   either side. Sets it.right, ax, ax0, top, x0, x1. */
-function placeTag(it, placed, boxes, w, fx0 = 0, fx1 = w) {
-  const tw = TAG_CH * (Math.min(it.e.title.length, it.chars ?? 26) + 4);
+   screen. Sets it.right, ax, ax0, top, x0, x1. */
+function placeTag(it, placed, boxes, w) {
+  const tw = TAG_CH * Math.min(30, it.e.title.length + 4);
   let best = null;
   for (const right of [it.right, !it.right]) {
     for (const dy of [0, 28, -28, 56, -56, 84]) {
@@ -113,8 +112,7 @@ function placeTag(it, placed, boxes, w, fx0 = 0, fx1 = w) {
       }
       const x0 = right ? ax : ax - tw, x1 = right ? ax + tw : ax;
       let cost = Math.abs(dy) * 0.6 + Math.abs(ax - base) * 0.3 + (right === it.right ? 0 : 30);
-      if (x0 < 12 || x1 > w - 12) cost += 100000;
-      if (x0 < fx0 || x1 > fx1) cost += 300;
+      if (x0 < 12 || x1 > w - 12) cost += 1000;
       if (top < 70) cost += 1000;
       for (const p of placed) if (x0 < p.x1 && x1 > p.x0 && top < p.top + 27 && top + 27 > p.top) cost += 500;
       if (!best || cost < best.cost) best = { cost, right, ax, base, top, x0, x1 };
@@ -288,7 +286,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     const cloud = engine.current;
     const kase = S.current.model.cases.find((c) => c.id === read.caseId);
     const rn = read.due == null ? 0.95 : rnFor(read.due, Date.now());
-    return cloud.at(kase ? kase.lane : 0, rn);
+    return cloud.polar(kase ? kase.angle : 0, rn);
   }, []);
 
   // The ghost tracker: where the sentence will land, while it is being typed.
@@ -328,7 +326,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   /* ------------------------------- gestures ------------------------------- */
 
   const G = useRef(null);
-  const fieldFrame = (f = engine.current.field) => ({ x0: f.cx - f.w / 2, x1: f.cx + f.w / 2, y0: f.cy - f.h / 2, y1: f.cy + f.h / 2, side: f.side });
+  const fieldFrame = () => { const f = engine.current.field; return { x0: f.cx - f.side / 2, x1: f.cx + f.side / 2, y0: f.cy - f.side / 2, y1: f.cy + f.side / 2 }; };
   const ruler = () => {
     const f = fieldFrame(); const w = S.current.size.w; const n = S.current.slots.length;
     const x = w - f.x1 > 220 ? f.x1 + 46 : f.x1 - 170;
@@ -521,7 +519,6 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const cloud = engine.current;
   const ready = !!cloud && size.w > 0 && plotted > 0;
   const field = ready ? fieldFrame() : null;
-  const dfield = ready ? fieldFrame(cloud.dframe) : null;   // an opened entry's square
   const inField = mode === 'field' || mode === 'look' || mode === 'drag';
   const nowMs = Date.now();
   const dateText = new Date(now).toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short' }).toUpperCase();
@@ -530,26 +527,20 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const tagItem = (e) => {
     const [x, y] = cloud.knotOf(e.id);
     const s = cloud.trackSize(e.id);
-    // A narrow screen has no room for a whole name either side: it is cut to fit.
-    const room = Math.max(size.w - 12 - (x + s / 2 + 34), x - s / 2 - 34 - 12);
-    const chars = Math.max(8, Math.min(26, Math.floor(room / TAG_CH) - 4));
-    // Names lean toward the middle, unless that runs them off the screen.
-    const tw = TAG_CH * (Math.min(e.title.length, chars) + 4);
-    let right = x < cloud.cx;
+    // Names lean away from the middle, unless that runs them off the screen.
+    const tw = TAG_CH * Math.min(30, e.title.length + 4);
+    let right = x >= cloud.cx - 4;
     if (right && x + s / 2 + 34 + tw > size.w - 12) right = false;
     else if (!right && x - s / 2 - 34 - tw < 12) right = true;
-    return { e, x, s, right, ax: right ? x + s / 2 + 34 : x - s / 2 - 34, top: y - s / 2 - 23, top0: y - s / 2 - 23, num: model.entries.indexOf(e) + 1, chars };
+    return { e, x, s, right, ax: right ? x + s / 2 + 34 : x - s / 2 - 34, top: y - s / 2 - 23, top0: y - s / 2 - 23, num: model.entries.indexOf(e) + 1 };
   };
-  const frameX = () => [cloud.field.cx - cloud.field.w / 2 + 6, cloud.field.cx + cloud.field.w / 2 - 6];
-  // The cases' names at the head of their lanes, for trackers' names to keep off.
-  const laneHeads = () => model.cases.map((c) => { const x0 = cloud.nowX + 6; return { x0, x1: x0 + 10 * c.name.length + 20, top: cloud.lane(c.lane).y0 + 2 }; });
   const tagBox = (e) => { const [x, y] = cloud.knotOf(e.id); const s = cloud.trackSize(e.id); return { id: e.id, x0: x - s / 2 - 8, x1: x + s / 2 + 8, y0: y - s / 2, y1: y + s / 2 }; };
   const trackLabels = useMemo(() => {
     if (!ready) return [];
-    const placed = laneHeads();
+    const placed = [];
     const items = tracked.map(tagItem).sort((a, b) => a.top - b.top);
     const boxes = tracked.map(tagBox);
-    for (const it of items) { placeTag(it, placed, boxes, size.w, ...frameX()); placed.push(it); }
+    for (const it of items) { placeTag(it, placed, boxes, size.w); placed.push(it); }
     return items;
   }, [ready, tracked, plotted, model]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -559,7 +550,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     const e = model.entries.find((x) => x.id === hotId);
     if (!e) return null;
     const it = tagItem(e);
-    placeTag(it, [...laneHeads(), ...trackLabels], [...tracked, e].map(tagBox), size.w, ...frameX());
+    placeTag(it, trackLabels, [...tracked, e].map(tagBox), size.w);
     return it;
   }, [ready, hotId, mode, tracked, trackLabels, model]); // eslint-disable-line react-hooks/exhaustive-deps
   // Kept after the mouse leaves, so the bracket's leader holds still while it fades.
@@ -572,6 +563,13 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     cloud.labelSide = new Map(all.map((t) => [t.e.id, t.right]));
     cloud.labelDx = new Map(all.map((t) => [t.e.id, Math.abs(t.ax - t.ax0)]));
   }, [trackLabels, hoverLabel, cloud]);
+
+  // Ring names step aside for trackers' names.
+  const clearOfTracks = (x, y, w) => !trackLabels.some((t) => {
+    const tw = TAG_CH * Math.max(t.e.title.length + 4, 22);
+    const x0 = t.right ? t.ax : t.ax - tw, x1 = t.right ? t.ax + tw : t.ax;
+    return x < x1 && x + w > x0 && y < t.top + 28 && y + 16 > t.top;
+  });
 
   const R = ready ? ruler() : null;
   const dragEntry = mode === 'drag' && G.current?.knot ? G.current.knot : null;
@@ -617,21 +615,21 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       {/* The field's readouts. */}
       {ready && inField ? (
         <div className="cd-fieldmarks" aria-hidden="true">
-          <div className="cd-l cd-bright" style={{ left: cloud.nowX - 4, top: cloud.cy - cloud.R - 18 }}>NOW</div>
-          {rings ? (() => {
-            // Left to right, each day's name only if it clears the one before (a narrow screen loses some).
-            let end = cloud.nowX - 4 + 3 * 10 + 8;
-            return RINGS.map((r, k) => {
-              const left = cloud.xAt(cloud.ringRn[k] || 0) - 4;
-              if (left < end) return null;
-              end = left + r.label.length * 10 + 8;
-              return <div key={r.label} className="cd-l cd-dim cd-ring" style={{ left, top: cloud.cy - cloud.R - 18 }}>{r.label}</div>;
-            });
-          })() : null}
+                                        <div className="cd-l cd-bright cd-center" style={{ left: cloud.cx - 50, top: cloud.cy + 12 }}>NOW</div>
+          {rings ? RINGS.map((r, k) => {
+            const rr = (cloud.ringRn[k] || 0) * cloud.R;
+            // The first of a few angles where the name does not sit on a tracker's.
+            const a = [-0.98, -2.16, 0.98, 2.16].find((t) => clearOfTracks(cloud.cx + Math.cos(t) * rr + 6, cloud.cy + Math.sin(t) * rr - 16, r.label.length * 10)) ?? -0.98;
+            return <div key={r.label} className="cd-l cd-dim cd-ring" style={{ left: cloud.cx + Math.cos(a) * rr + 6, top: cloud.cy + Math.sin(a) * rr - 16 }}>{r.label}</div>;
+          }) : null}
           {model.cases.map((c) => {
-            const L = cloud.lane(c.lane);
+            const [x, y] = cloud.polar(c.angle, 0.99);
+            const tw = 10 * c.name.length + 16;
+            let right = Math.cos((c.angle * Math.PI) / 180) >= 0;
+            if (right && x + 8 + tw > size.w - 12) right = false;
+            else if (!right && x - 8 - tw < 12) right = true;
             return (
-              <div key={c.id} className="cd-l cd-rim" style={{ left: cloud.nowX + 10, top: L.y0 + 5 }}>
+              <div key={c.id} className="cd-l cd-rim" style={right ? { left: x + 8, top: y - 7 } : { right: size.w - x + 8, top: y - 7 }}>
                 <span className="cd-dot" style={{ background: c.color }} />{c.name.toUpperCase()}
               </div>
             );
@@ -651,8 +649,8 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
           onPointerEnter={(ev) => { if (ev.pointerType === 'mouse' && engine.current && mode === 'field') { engine.current.hoverId = t.e.id; setHotId(t.e.id); } }}
           onPointerLeave={unhover}
         >
-          <div className="cd-l cd-bright">{pad2(t.num)} &nbsp;{short(t.e.title.toUpperCase(), t.chars)}</div>
-          <div className={`cd-l${t.e.dayDiff != null && t.e.dayDiff < 0 ? ' cd-late' : ''}`}>{offsetText(t.e, nowMs)} &nbsp;·&nbsp; {t.chars >= 26 ? t.e.caseName.toUpperCase() : short(t.e.caseName.toUpperCase(), Math.max(5, t.chars - 11))}</div>
+          <div className="cd-l cd-bright">{pad2(t.num)} &nbsp;{short(t.e.title.toUpperCase(), 26)}</div>
+          <div className={`cd-l${t.e.dayDiff != null && t.e.dayDiff < 0 ? ' cd-late' : ''}`}>{offsetText(t.e, nowMs)} &nbsp;·&nbsp; {t.e.caseName.toUpperCase()}</div>
         </button>
       )) : null}
 
@@ -743,7 +741,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
             </div>
           ))}
           <div className="cd-k">
-            <span className="cd-l cd-dim">GUIDES</span>
+            <span className="cd-l cd-dim">RINGS</span>
             <span className="cd-toggles">
               {[true, false].map((v) => (
                 <button key={String(v)} type="button" className={`cd-l cd-toggle${rings === v ? ' is-on' : ''}`} onClick={() => { setRings(v); writeStr(RINGS_KEY, v ? 'on' : 'off'); }}>{v ? 'ON' : 'OFF'}</button>
@@ -782,8 +780,8 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
             index={model.entries.indexOf(open) + 1}
             total={model.entries.length}
             split={!cloud.portrait}
-            leftStyle={cloud.portrait ? { left: 32, right: 32, top: dfield.y1 + 24, bottom: 24 } : { left: 32, width: Math.min(280, dfield.x0 - 72), top: dfield.y0, height: dfield.side }}
-            rightStyle={cloud.portrait ? undefined : { right: 32, width: Math.min(280, size.w - dfield.x1 - 72), top: dfield.y0, height: dfield.side }}
+            leftStyle={cloud.portrait ? { left: 32, right: 32, top: field.y1 + 24, bottom: 24 } : { left: 32, width: Math.min(280, field.x0 - 72), top: field.y0, height: field.side }}
+            rightStyle={cloud.portrait ? undefined : { right: 32, width: Math.min(280, size.w - field.x1 - 72), top: field.y0, height: field.side }}
             onToggleStep={toggleStep}
             onClose={closeEntry}
             onDone={() => complete(open)}
@@ -797,7 +795,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       ) : null}
 
       {mode === 'detail' && toastShown ? (
-        <div className={`cd-ui cd-toast is-detail${toastShown.error ? ' is-error' : ''}${toastLeaving ? ' is-leaving' : ''}`} role="status" style={cloud.portrait ? undefined : { right: 32, top: 24, width: Math.min(280, size.w - dfield.x1 - 72) }}>
+        <div className={`cd-ui cd-toast is-detail${toastShown.error ? ' is-error' : ''}${toastLeaving ? ' is-leaving' : ''}`} role="status" style={cloud.portrait ? undefined : { right: 32, top: 24, width: Math.min(280, size.w - field.x1 - 72) }}>
           <span className="cd-l">{toastShown.text}</span>
           {toastShown.undo && !toastLeaving ? <button type="button" className="cd-l cd-link" onClick={() => { toastShown.undo(); setToast(null); }}>UNDO</button> : null}
         </div>

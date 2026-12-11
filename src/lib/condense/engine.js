@@ -1,7 +1,7 @@
 /**
  * engine.js — the cloud, drawn on a canvas.
  *
- * The field: a square frame with rulers and crosshairs; inside it the archive
+ * The field: a frame with rulers and crosshairs, as wide as the screen allows; inside it the archive
  * as one cloud of points. The left edge is now, the distance to the right is
  * time until due, and each case has a lane, top to bottom. Every entry is a knot of points, bigger the
  * more is written in it. Chosen entries carry trackers (corner brackets, a
@@ -252,8 +252,8 @@ export class Cloud {
 
   /** Every visible point, and the frame, for the next screen to start from. */
   snapshot() {
-    const fr = this.frameNow(), h = fr.side / 2;
-    return collect([this.cloud, this.detail, this.free, this.pend], { x0: fr.cx - h, y0: fr.cy - h, x1: fr.cx + h, y1: fr.cy + h });
+    const fr = this.frameNow(), hw = fr.w / 2, hh = fr.h / 2;
+    return collect([this.cloud, this.detail, this.free, this.pend], { x0: fr.cx - hw, y0: fr.cy - hh, x1: fr.cx + hw, y1: fr.cy + hh });
   }
 
   /* --------------------------------- layout -------------------------------- */
@@ -265,20 +265,24 @@ export class Cloud {
     this.canvas.style.width = `${w}px`; this.canvas.style.height = `${h}px`;
     this.portrait = h > w * 1.1;
     // The frame sits dead centre with nothing above or below it. On a wide
-    // screen the words go in the columns either side; on a tall one, under it.
+    // screen the words go in the columns either side and the frame runs out
+    // to them (the timeline wants the width); on a tall one, under it.
     let side;
     if (this.portrait) {
       side = Math.max(240, Math.min(w - 80, h - 330));
-      this.field = { cx: w / 2, cy: Math.min(h / 2, 70 + side / 2 + Math.max(0, (h - 330 - side) / 2)), side };
+      this.field = { cx: w / 2, cy: Math.min(h / 2, 70 + side / 2 + Math.max(0, (h - 330 - side) / 2)), side, w: side, h: side };
       this.panelTop = this.field.cy + side / 2 + 24;
     } else {
       side = Math.max(240, Math.min(h - 120, w - 2 * 270));
-      this.field = { cx: w / 2, cy: h / 2, side };
+      const fw = Math.max(side, w - 2 * (32 + 260 + 40));   // a column of 260 each side, 32 in from the edge, 40 clear of the frame
+      this.field = { cx: w / 2, cy: h / 2, side, w: fw, h: side };
       this.panelW = Math.max(200, Math.min(280, (w - side) / 2 - 72));
     }
-    this.dframe = this.field;        // an opened entry stays in the same square
+    // An opened entry is drawn in a square, the frame's height.
+    this.dframe = { cx: this.field.cx, cy: this.field.cy, side, w: side, h: side };
     this.cx = this.field.cx; this.cy = this.field.cy;
-    this.R = side * 0.47;
+    this.R = side * 0.47;                       // up and down, and how big things are
+    this.RX = this.field.w / 2 - side * 0.03;   // across: now to the farthest day
     if (this.model) this.setModel(this.model, { keep: false });
     if (this.openId != null && this.openEntry && this.zT === 1) this.open(this.openEntry, { refresh: true });
   }
@@ -290,8 +294,8 @@ export class Cloud {
 
   /* The field as a timeline: now down the left edge, later to the right, a lane
      per case from the top. */
-  get nowX() { return this.cx - this.R; }
-  xAt(rn) { return this.cx - this.R + rn * 2 * this.R; }
+  get nowX() { return this.cx - this.RX; }
+  xAt(rn) { return this.cx - this.RX + rn * 2 * this.RX; }
   /** A lane's top and bottom; its case's name sits in the top LANE_HEAD of it. */
   lane(i) {
     const W = this.laneW, sum = W.reduce((t, w) => t + w, 0) || 1;
@@ -309,7 +313,7 @@ export class Cloud {
   /** The frame as it is drawn now (it moves when an entry is opened). */
   frameNow() {
     const e = this.z, f = this.field, d = this.dframe;
-    return { cx: lerp(f.cx, d.cx, e), cy: lerp(f.cy, d.cy, e), side: lerp(f.side, d.side, e) };
+    return { cx: lerp(f.cx, d.cx, e), cy: lerp(f.cy, d.cy, e), side: lerp(f.side, d.side, e), w: lerp(f.w, d.w, e), h: lerp(f.h, d.h, e) };
   }
 
   /** Field coordinates → the screen (there is no camera: the frame never moves). */
@@ -382,19 +386,19 @@ export class Cloud {
     // the frame and kept in proportion to a soft density: a few slow waves that
     // make uneven clumps and voids, plus a wide glow around every entry, a
     // little more toward now. Nothing radiates, so no spokes or web.
-    const half = this.R / 0.94;
+    const half = this.R / 0.94, halfX = this.field.w / 2;
     const waves = Array.from({ length: 5 }, () => { const t = r() * 6.283, f = (1.4 + r() * 2.6) / half; return [Math.cos(t) * f, Math.sin(t) * f, r() * 6.283, 0.5 + r() * 0.5]; });
     const glows = model.entries.map((e, ei) => { const { kx: x, ky: y } = knots[ei]; return [x, y, (34 + Math.sqrt(e.size) * 4) * scale * 0.75, e.due == null ? 0.45 : 1]; });
     const density = (x, y) => {
       let n = 0; for (const [fx, fy, ph, w] of waves) n += Math.sin(x * fx + y * fy + ph) * w;
       let d = 0.008 + Math.max(0, n) * 0.015;
       for (const [gx, gy, sg, w] of glows) { const q = ((x - gx) ** 2 + (y - gy) ** 2) / (2 * sg * sg); if (q < 9) d += Math.exp(-q) * w; }
-      const rc = Math.max(0, x - this.nowX) / (2 * this.R);
+      const rc = Math.max(0, x - this.nowX) / (2 * this.RX);
       return d * (1.15 - 0.45 * Math.min(1, rc));
     };
     let tries = 0;
     for (let j = 0; j < haze && tries < haze * 40; tries++) {
-      const x = this.cx + (r() * 2 - 1) * half * 0.98, y = this.cy + (r() * 2 - 1) * half * 0.98;
+      const x = this.cx + (r() * 2 - 1) * halfX * 0.98, y = this.cy + (r() * 2 - 1) * half * 0.98;
       const d = density(x, y);
       if (r() * 1.6 > d) continue;
       put(x, y, Math.min(0.75, (0.1 + r() * 0.3) * (0.55 + d * 0.6)), 0.7 + r() * 1.1, 0.02 + r() * 0.02, 1, -1);
@@ -821,11 +825,11 @@ export class Cloud {
     this.drawMarks(ctx, e);
   }
 
-  /* The square border: hairline, rulers on all four sides, crosshairs. Arriving
+  /* The border: hairline, rulers on all four sides, crosshairs. Arriving
      from another screen it grows out of that screen's frame. */
   drawFrame(ctx, fr, e) {
-    const h = fr.side / 2;
-    let x0 = fr.cx - h, x1 = fr.cx + h, y0 = fr.cy - h, y1 = fr.cy + h;
+    const hw = fr.w / 2, hh = fr.h / 2;
+    let x0 = fr.cx - hw, x1 = fr.cx + hw, y0 = fr.cy - hh, y1 = fr.cy + hh;
     if (this.arriveFrom) {
       const t = easeOut(Math.min(1, (performance.now() - this.arriveAt) / ARRIVE_MS)), A = this.arriveFrom;
       x0 = lerp(A.x0, x0, t); x1 = lerp(A.x1, x1, t); y0 = lerp(A.y0, y0, t); y1 = lerp(A.y1, y1, t);
@@ -844,7 +848,7 @@ export class Cloud {
       ctx.stroke();
       ctx.strokeStyle = `rgba(236,236,232,${0.14 * ringA})`;
       ctx.beginPath();
-      for (let k = 1; k < this.laneN; k++) { const y = Math.round(this.lane(k).y0) + 0.5; ctx.moveTo(this.nowX, y); ctx.lineTo(this.cx + this.R, y); }
+      for (let k = 1; k < this.laneN; k++) { const y = Math.round(this.lane(k).y0) + 0.5; ctx.moveTo(this.nowX, y); ctx.lineTo(this.cx + this.RX, y); }
       ctx.stroke();
       ctx.setLineDash([]);
     }

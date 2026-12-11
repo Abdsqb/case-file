@@ -328,7 +328,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   /* ------------------------------- gestures ------------------------------- */
 
   const G = useRef(null);
-  const fieldFrame = () => { const f = engine.current.field; return { x0: f.cx - f.side / 2, x1: f.cx + f.side / 2, y0: f.cy - f.side / 2, y1: f.cy + f.side / 2 }; };
+  const fieldFrame = (f = engine.current.field) => ({ x0: f.cx - f.w / 2, x1: f.cx + f.w / 2, y0: f.cy - f.h / 2, y1: f.cy + f.h / 2, side: f.side });
   const ruler = () => {
     const f = fieldFrame(); const w = S.current.size.w; const n = S.current.slots.length;
     const x = w - f.x1 > 220 ? f.x1 + 46 : f.x1 - 170;
@@ -521,6 +521,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const cloud = engine.current;
   const ready = !!cloud && size.w > 0 && plotted > 0;
   const field = ready ? fieldFrame() : null;
+  const dfield = ready ? fieldFrame(cloud.dframe) : null;   // an opened entry's square
   const inField = mode === 'field' || mode === 'look' || mode === 'drag';
   const nowMs = Date.now();
   const dateText = new Date(now).toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short' }).toUpperCase();
@@ -539,7 +540,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     else if (!right && x - s / 2 - 34 - tw < 12) right = true;
     return { e, x, s, right, ax: right ? x + s / 2 + 34 : x - s / 2 - 34, top: y - s / 2 - 23, top0: y - s / 2 - 23, num: model.entries.indexOf(e) + 1, chars };
   };
-  const frameX = () => [cloud.field.cx - cloud.field.side / 2 + 6, cloud.field.cx + cloud.field.side / 2 - 6];
+  const frameX = () => [cloud.field.cx - cloud.field.w / 2 + 6, cloud.field.cx + cloud.field.w / 2 - 6];
   // The cases' names at the head of their lanes, for trackers' names to keep off.
   const laneHeads = () => model.cases.map((c) => { const x0 = cloud.nowX + 6; return { x0, x1: x0 + 10 * c.name.length + 20, top: cloud.lane(c.lane).y0 + 2 }; });
   const tagBox = (e) => { const [x, y] = cloud.knotOf(e.id); const s = cloud.trackSize(e.id); return { id: e.id, x0: x - s / 2 - 8, x1: x + s / 2 + 8, y0: y - s / 2, y1: y + s / 2 }; };
@@ -781,8 +782,8 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
             index={model.entries.indexOf(open) + 1}
             total={model.entries.length}
             split={!cloud.portrait}
-            leftStyle={cloud.portrait ? { left: 32, right: 32, top: field.y1 + 24, bottom: 24 } : { left: 32, width: Math.min(280, field.x0 - 72), top: field.y0, height: field.side }}
-            rightStyle={cloud.portrait ? undefined : { right: 32, width: Math.min(280, size.w - field.x1 - 72), top: field.y0, height: field.side }}
+            leftStyle={cloud.portrait ? { left: 32, right: 32, top: dfield.y1 + 24, bottom: 24 } : { left: 32, width: Math.min(280, dfield.x0 - 72), top: dfield.y0, height: dfield.side }}
+            rightStyle={cloud.portrait ? undefined : { right: 32, width: Math.min(280, size.w - dfield.x1 - 72), top: dfield.y0, height: dfield.side }}
             onToggleStep={toggleStep}
             onClose={closeEntry}
             onDone={() => complete(open)}
@@ -796,7 +797,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       ) : null}
 
       {mode === 'detail' && toastShown ? (
-        <div className={`cd-ui cd-toast is-detail${toastShown.error ? ' is-error' : ''}${toastLeaving ? ' is-leaving' : ''}`} role="status" style={cloud.portrait ? undefined : { right: 32, top: 24, width: Math.min(280, size.w - field.x1 - 72) }}>
+        <div className={`cd-ui cd-toast is-detail${toastShown.error ? ' is-error' : ''}${toastLeaving ? ' is-leaving' : ''}`} role="status" style={cloud.portrait ? undefined : { right: 32, top: 24, width: Math.min(280, size.w - dfield.x1 - 72) }}>
           <span className="cd-l">{toastShown.text}</span>
           {toastShown.undo && !toastLeaving ? <button type="button" className="cd-l cd-link" onClick={() => { toastShown.undo(); setToast(null); }}>UNDO</button> : null}
         </div>

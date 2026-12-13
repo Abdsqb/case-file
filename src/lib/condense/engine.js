@@ -191,7 +191,9 @@ function spread(knots, entries, cases, cx, cy, RC) {
 }
 
 /* Entries of one case, joined nearest first (a tree) by curves that start
-   just outside each one. */
+   just outside each one. Two that nearly touch have no room between them, so
+   there the curve runs in toward their middles until it is long enough to see. */
+const LINK_IN = 6, LINK_MIN = 26;   // px kept clear of a middle (less if they are very close); how long a link is at least, given the room
 function caseLinks(entries, knots) {
   const by = new Map();
   entries.forEach((e, i) => { const k = e.caseId ?? e.caseName; if (!by.has(k)) by.set(k, []); by.get(k).push(i); });
@@ -204,9 +206,13 @@ function caseLinks(entries, knots) {
       const [a, b, d] = best;
       rest.delete(b); inT.push(b);
       const A = knots[a], B = knots[b];
-      if (d < A.R + B.R + 8) continue;
+      if (d < 3) continue;   // one on top of the other
+      const clear = Math.min(LINK_IN, d * 0.2);
+      let ta = A.R + 3, tb = B.R + 3;
+      const most = d - Math.min(LINK_MIN, d - clear * 2);   // what the two ends may take between them
+      if (ta + tb > most) { const f = (most - clear * 2) / (ta + tb - clear * 2); ta = clear + (ta - clear) * f; tb = clear + (tb - clear) * f; }
       const ux = (B.kx - A.kx) / d, uy = (B.ky - A.ky) / d;
-      out.push({ ...curve([A.kx + ux * (A.R + 3), A.ky + uy * (A.R + 3)], [B.kx - ux * (B.R + 3), B.ky - uy * (B.R + 3)], 1), a, b });
+      out.push({ ...curve([A.kx + ux * ta, A.ky + uy * ta], [B.kx - ux * tb, B.ky - uy * tb], 1), a, b });
     }
   }
   return out;
@@ -342,7 +348,7 @@ export class Cloud {
     const links = caseLinks(model.entries, knots);
     const linkLen = links.reduce((t, c) => t + c.len, 0);
     const linkPer = Math.min(LINE.per, 3000 / (linkLen || 1));   // a guard: a few thousand points at most
-    const linkN = links.map((c) => Math.max(2, Math.round(c.len * linkPer)));
+    const linkN = links.map((c) => Math.max(5, Math.round(c.len * linkPer)));
     const linkTotal = linkN.reduce((t, n) => t + n, 0);
     const total = grain + haze + warmth + knots.reduce((t, k) => t + k.nodes + k.lines + 1, 0) + linkTotal + 8;
     const g = group(total, ['kind', 'ent', 'la', 'lb']);

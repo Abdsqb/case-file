@@ -546,6 +546,12 @@ export function read(roots, paper, dpr, late) {
       const L = b.left + px(s.borderLeftWidth), T = b.top + px(s.borderTopWidth), R = b.right - px(s.borderRightWidth), B = b.bottom - px(s.borderBottomWidth);
       x0 = (ps.left !== 'auto' ? L + px(ps.left) : R - px(ps.right) - w) + px(ps.marginLeft);
       y0 = (ps.top !== 'auto' ? T + px(ps.top) : B - px(ps.bottom) - h) + px(ps.marginTop);
+    } else if ((ps.position === 'static' || ps.position === 'relative') && /flex|grid/.test(s.display) && !words) {
+      // An item of a row or grid: first or last in its content box.
+      const L = b.left + px(s.borderLeftWidth) + px(s.paddingLeft), R = b.right - px(s.borderRightWidth) - px(s.paddingRight);
+      const T = b.top + px(s.borderTopWidth) + px(s.paddingTop), B = b.bottom - px(s.borderBottomWidth) - px(s.paddingBottom);
+      x0 = pe === '::before' ? L + px(ps.marginLeft) : R - px(ps.marginRight) - w;
+      y0 = s.alignItems === 'flex-start' || s.alignItems === 'start' ? T + px(ps.marginTop) : s.alignItems === 'flex-end' || s.alignItems === 'end' ? B - h - px(ps.marginBottom) : T + (B - T - h) / 2;
     } else if (ps.position === 'static' || ps.position === 'relative') {
       const r = textEnd(el, pe === '::before');
       if (!r) return false;
@@ -601,7 +607,7 @@ export function read(roots, paper, dpr, late) {
       const text = node.data;
       if (!text.trim()) continue;
       const el = node.parentElement;
-      if (!el || el.closest('textarea, script, style, svg, [data-ink-skip]')) continue;
+      if (!el || el.closest('textarea, [contenteditable], script, style, svg, [data-ink-skip]')) continue;
       const a = alphaOf(el);
       if (a < 0.02) continue;
       const s = styleOf(el), c = parseColor(s.color);
@@ -726,7 +732,7 @@ export function read(roots, paper, dpr, late) {
     }
 
     // Edges, marks and charts.
-    const all = root.querySelectorAll('*');
+    const all = [root, ...root.querySelectorAll('*')];   // its own edges too
     // Opaque panels laid over the screen hide what is under them.
     const over = [];
     for (const el of all) {

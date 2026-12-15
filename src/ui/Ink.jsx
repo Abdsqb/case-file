@@ -17,18 +17,21 @@
  * It sits outside the screens, so it is not remounted when the screen
  * changes: what was written on one screen re-forms into what is written on
  * the next.
+ *
+ * A second one draws the notes pad and today's to-do (App.jsx): its own
+ * canvas just above those windows, so the windows' black still covers the
+ * screen's points under them. Its tags are `html[data-ink-win]`.
  */
 
 import { useEffect, useRef } from 'react';
 import { Ink, read } from '../lib/condense/ink.js';
 import { giveWords } from '../lib/condense/handoff.js';
 
-const ROOTS = '.cd';
 const SPACING_MS = 60;    // reads come no closer than this while things keep changing
 const MOVING_MS = 140;    // nor this, while something scrolls or pans (its points already follow)
 const EVENTS = ['transitionend', 'animationend', 'animationstart', 'transitionrun', 'input', 'focusin', 'focusout', 'pointerover', 'pointerout'];
 
-export default function InkLayer({ on }) {
+export default function InkLayer({ on, roots: ROOTS = '.cd', flag = 'ink', className = 'ink-layer', give = true }) {
   const ref = useRef(null);
 
   useEffect(() => {
@@ -37,7 +40,7 @@ export default function InkLayer({ on }) {
     const ink = new Ink(canvas);
     const paper = document.createElement('canvas');
     const html = document.documentElement;
-    html.dataset.ink = 'on';
+    html.dataset[flag] = 'on';
 
     let last = 0, timer = 0, raf = 0, gone = false, pop = false;
     const fit = () => {
@@ -95,15 +98,15 @@ export default function InkLayer({ on }) {
       document.fonts?.removeEventListener?.('loadingdone', soon);
       clearTimeout(timer); cancelAnimationFrame(raf);
       ink.stop();
-      giveWords(ink.points());   // into the next screen's points
-      delete html.dataset.ink;
+      if (give) giveWords(ink.points());   // into the next screen's points
+      delete html.dataset[flag];
       for (const el of paper.inked || []) el.removeAttribute('data-inked');
       for (const el of paper.pseudos || []) el.removeAttribute('data-ink-pseudo');
       for (const el of paper.grounds || []) el.removeAttribute('data-ink-bg');
       const ctx = canvas.getContext('2d');
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     };
-  }, [on]);
+  }, [on, ROOTS, flag, give]);
 
-  return <canvas ref={ref} className="ink-layer" aria-hidden="true" />;
+  return <canvas ref={ref} className={className} aria-hidden="true" />;
 }

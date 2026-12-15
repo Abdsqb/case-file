@@ -313,7 +313,7 @@ export default function App() {
   /* The words, drawn in points, on every screen of points. It stays in the
      same place in the tree from screen to screen, so it is not remounted and
      one screen's words re-form into the next one's. */
-  if (full) return <>{full}{windows}<InkLayer on /></>;
+  if (full) return <>{full}{windows}<InkLayer on /><InkLayer on roots=".notes, .card.todo" flag="inkWin" className="ink-layer ink-layer--win" give={false} /></>;
 
   return (
     <>

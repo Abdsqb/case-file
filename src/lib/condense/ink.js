@@ -316,6 +316,7 @@ function hash(a, b, c) {
    whose rule is the strong grain (as condense.css draws them without ink). */
 const SOLID = '.cd-step__box, .cal-box, .cd-slider__none, .pl-insert, .cd-link';
 const STRONG = '.cd-keys__head, .cd-panel__top';
+const PSEUDOS = ['::before', '::after'];
 
 /* The charts, drawn into images: an SVG as it looks on the page, every fill
    and stroke written onto a copy. Made once per look, then drawn each read. */
@@ -371,14 +372,25 @@ export function read(roots, paper, dpr, late) {
   };
 
   // What is fading in or out is read as it will be once it has.
-  const ending = new Map();
+  const ending = new Map(), pseudoEnding = new Map();
   for (const an of document.getAnimations?.() || []) {
     const t = an.effect?.target;
     if (!t || an.playState === 'finished' || an.playState === 'idle') continue;
     const kf = an.effect.getKeyframes?.() || [];
-    if (!kf.some((f) => 'opacity' in f)) continue;
     const last = kf[kf.length - 1];
-    ending.set(t, last && last.opacity != null && last.opacity !== '' ? Number(last.opacity) : 1);
+    if (!last) continue;
+    // A ::before or ::after's own: how it will stand once it has finished.
+    if (an.effect.pseudoElement) {
+      const key = an.effect.pseudoElement.replace(/^:+/, '::');
+      let m = pseudoEnding.get(t);
+      if (!m) pseudoEnding.set(t, (m = {}));
+      const e = m[key] || (m[key] = {});
+      if ('opacity' in last && last.opacity !== '') e.opacity = Number(last.opacity);
+      if ('transform' in last && last.transform !== '') e.transform = last.transform;
+      continue;
+    }
+    if (!kf.some((f) => 'opacity' in f)) continue;
+    ending.set(t, last.opacity != null && last.opacity !== '' ? Number(last.opacity) : 1);
   }
 
   const styles = new Map(), alphas = new Map(), clips = new Map(), metrics = new Map(), scales = new Map(), moverOfEl = new Map();
@@ -458,7 +470,106 @@ export function read(roots, paper, dpr, late) {
     ctx.save(); ctx.translate(x, base); ctx.scale(k, k); ctx.fillText(t, 0, 0); ctx.restore();
   };
   const range = document.createRange();
-  const inked = new Set();
+  const inked = new Set(), handled = [];
+  // The first or last stretch of an element's own words.
+  const textEnd = (el, first) => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let node = null;
+    for (let t = w.nextNode(); t; t = w.nextNode()) if (t.data.trim()) { node = t; if (first) break; }
+    if (!node) return null;
+    range.selectNodeContents(node);
+    const rs = range.getClientRects();
+    return rs.length ? rs[first ? 0 : rs.length - 1] : null;
+  };
+  // A ::before or ::after: its box where the page puts it, its fill, its
+  // solid gradient strokes, its words. False when it is drawn some way not
+  // understood here (the page then keeps drawing it).
+  const pseudo = (el, pe, ps, s, b, k, a, mv) => {
+    const end = pseudoEnding.get(el)?.[pe] || {};
+    const pa = (ps.visibility === 'hidden' ? 0 : end.opacity != null ? end.opacity : Number(ps.opacity)) * a;
+    const px = (v) => (parseFloat(v) || 0) * k;
+    const words = /^"(.*)"$/.exec(ps.content)?.[1] ?? '';
+    let x0, y0, w = px(ps.width), h = px(ps.height);
+    if (ps.position === 'absolute') {
+      if (s.position === 'static') return false;   // placed against something further out
+      const L = b.left + px(s.borderLeftWidth), T = b.top + px(s.borderTopWidth), R = b.right - px(s.borderRightWidth), B = b.bottom - px(s.borderBottomWidth);
+      x0 = (ps.left !== 'auto' ? L + px(ps.left) : R - px(ps.right) - w) + px(ps.marginLeft);
+      y0 = (ps.top !== 'auto' ? T + px(ps.top) : B - px(ps.bottom) - h) + px(ps.marginTop);
+    } else if (ps.position === 'static' || ps.position === 'relative') {
+      const r = textEnd(el, pe === '::before');
+      if (!r) return false;
+      if (words) {
+        // Words set beside the element's own: drawn on the same line.
+        if (pa < 0.02) return true;
+        const c = parseColor(ps.color);
+        if (!c) return false;
+        ctx.font = fontOf(ps);
+        const m = metricOf(ctx.font), t = cased(words, ps.textTransform);
+        if ('letterSpacing' in ctx) ctx.letterSpacing = ps.letterSpacing === 'normal' ? '0px' : ps.letterSpacing;
+        const tw = ctx.measureText(t).width * k;
+        const left = pe === '::before' ? r.left - tw : r.right, base = r.top + (r.height - (m.asc + m.desc) * k) / 2 + m.asc * k;
+        ctx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${c[3] * pa})`;
+        draw(t, left, base, k);
+        if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+        label(mv, left, r.top, left + tw, r.bottom);
+        return true;
+      }
+      if (ps.display !== 'inline-block' && ps.display !== 'block') return false;
+      x0 = pe === '::before' ? r.left - px(ps.marginRight) - w : r.right + px(ps.marginLeft);
+      y0 = r.top + (r.height - h) / 2 - px(ps.marginBottom) / 2 + px(ps.marginTop) / 2;
+    } else return false;
+    if (!(w > 0 && h > 0) || pa < 0.02) return true;
+
+    // What fills it: a colour, and gradients that are one colour end to end (strokes).
+    const fills = [];
+    const bg = parseColor(ps.backgroundColor);
+    if (bg && bg[3] > 0) {
+      const pr = ps.borderTopLeftRadius;
+      fills.push({ c: bg, x: 0, y: 0, w, h, r: pr.endsWith('%') ? Math.min(w, h) / 2 : Math.min(px(pr), w / 2, h / 2) });
+    }
+    if (ps.backgroundImage !== 'none') {
+      const layers = ps.backgroundImage.split(/,\s*(?=linear-gradient|radial-gradient|url|conic-gradient|repeating)/);
+      const pos = ps.backgroundPosition.split(/,\s*/), size = ps.backgroundSize.split(/,\s*/);
+      for (let i = 0; i < layers.length; i++) {
+        const g = /^linear-gradient\((rgba?\([^)]*\)),\s*(rgba?\([^)]*\))\)$/.exec(layers[i].trim());
+        if (!g || g[1] !== g[2]) return false;
+        const c = parseColor(g[1]);
+        if (!c) return false;
+        const [sw, sh = 'auto'] = (size[i % size.length] || 'auto').split(' ');
+        const len = (v, full) => (v === 'auto' ? full : v.endsWith('%') ? (parseFloat(v) / 100) * full : px(v));
+        const lw = len(sw, w), lh = len(sh, h);
+        const [qx, qy = '50%'] = (pos[i % pos.length] || '0% 0%').split(' ');
+        const at = (v, room) => (v.endsWith('%') ? (parseFloat(v) / 100) * room : /^-?[\d.]+px$/.test(v) ? px(v) : NaN);
+        const lx = at(qx, w - lw), ly = at(qy, h - lh);
+        if (!isFinite(lx) || !isFinite(ly)) return false;
+        fills.push({ c, x: lx, y: ly, w: lw, h: lh, r: 0 });
+      }
+    }
+    if (!fills.length) return !words;
+
+    // As it will stand once a change under way has finished (an underline drawing out).
+    const tf = end.transform != null ? end.transform : ps.transform;
+    let mx = null;
+    if (tf && tf !== 'none') { try { mx = new DOMMatrix(tf); } catch { return false; } }
+    ctx.save();
+    if (mx) {
+      const [ox, oy] = ps.transformOrigin.split(' ').map((v) => px(v));
+      ctx.translate(x0 + ox, y0 + oy);
+      ctx.transform(mx.a, mx.b, mx.c, mx.d, mx.e * k, mx.f * k);
+      ctx.translate(-(x0 + ox), -(y0 + oy));
+    }
+    for (const f of fills) {
+      ctx.fillStyle = `rgba(${f.c[0]},${f.c[1]},${f.c[2]},${f.c[3] * pa})`;
+      ctx.beginPath();
+      if (f.r > 0.5 && ctx.roundRect) ctx.roundRect(x0 + f.x, y0 + f.y, f.w, f.h, f.r); else ctx.rect(x0 + f.x, y0 + f.y, f.w, f.h);
+      ctx.fill();
+    }
+    ctx.restore();
+    const grow = mx ? Math.max(Math.abs(mx.a), Math.abs(mx.d), 1) : 1;
+    const cx = x0 + w / 2, cy = y0 + h / 2;
+    label(mv, cx - (w / 2) * grow - 1, cy - (h / 2) * grow - 1, cx + (w / 2) * grow + 1, cy + (h / 2) * grow + 1);
+    return true;
+  };
   const cutTo = (c) => { ctx.save(); ctx.beginPath(); ctx.rect(c.x0, c.y0, c.x1 - c.x0, c.y1 - c.y0); ctx.clip(); };
 
   for (root of roots) {
@@ -489,7 +600,9 @@ export function read(roots, paper, dpr, late) {
         // Cut short only if the words run past the edge.
         range.selectNodeContents(node);
         const rs = range.getClientRects();
-        if (!rs.length || rs[rs.length - 1].right <= ellCut + 0.5) ellCut = null;
+        let far = -Infinity;
+        for (const q of rs) far = Math.max(far, q.right);
+        if (!(far > ellCut + 0.5)) ellCut = null;
       }
 
       // On one line and as wide as the page made it: drawn in one go.
@@ -693,6 +806,13 @@ export function read(roots, paper, dpr, late) {
         label(mv, b.left - 2, b.top - 2, b.right + 2, b.bottom + 2);
       }
       if (cut) ctx.restore();
+
+      // Its ::before and ::after.
+      for (const pe of PSEUDOS) {
+        const ps = getComputedStyle(el, pe);
+        if (ps.content === 'none' || ps.content === 'normal' || ps.display === 'none') continue;
+        if (pseudo(el, pe, ps, s, b, k, a, mv)) handled.push([el, pe]);
+      }
     }
   }
 
@@ -700,6 +820,11 @@ export function read(roots, paper, dpr, late) {
   for (const el of paper.inked || []) if (!inked.has(el)) el.removeAttribute('data-inked');
   for (const el of inked) if (!el.hasAttribute('data-inked')) el.setAttribute('data-inked', '');
   paper.inked = inked;
+  const marks = new Map();
+  for (const [el, pe] of handled) marks.set(el, (marks.get(el) || '') + (pe === '::before' ? 'b' : 'a'));
+  for (const el of paper.pseudos || []) if (!marks.has(el)) el.removeAttribute('data-ink-pseudo');
+  for (const [el, v] of marks) if (el.getAttribute('data-ink-pseudo') !== v) el.setAttribute('data-ink-pseudo', v);
+  paper.pseudos = [...marks.keys()];
 
   // The pixels drawn become the points: each box read back on its own, a
   // pixel two boxes share taken once.

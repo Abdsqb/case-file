@@ -396,3 +396,5 @@ html[data-ink] .cd [data-ink-skip] { -webkit-text-fill-color: currentColor; }
    data-inked and not painted by the page, though they still take the pointer. */
 html[data-ink] .cd * { border-image: linear-gradient(transparent, transparent) 1 !important; }
 html[data-ink] .cd [data-inked] { filter: opacity(0) !important; }
+/* A ::before or ::after the points draw (lib/condense/ink.js) is marked on its element. */
+html[data-ink] .cd [data-ink-pseudo*="b"]::before, html[data-ink] .cd [data-ink-pseudo*="a"]::after { filter: opacity(0) !important; }

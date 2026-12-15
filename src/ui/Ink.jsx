@@ -98,6 +98,7 @@ export default function InkLayer({ on }) {
       giveWords(ink.points());   // into the next screen's points
       delete html.dataset.ink;
       for (const el of paper.inked || []) el.removeAttribute('data-inked');
+      for (const el of paper.pseudos || []) el.removeAttribute('data-ink-pseudo');
       const ctx = canvas.getContext('2d');
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     };

@@ -303,14 +303,59 @@ function parseColor(s) {
 }
 const opaque = (s) => { const c = parseColor(s.backgroundColor); return !!c && c[3] > 0.5; };
 
+/* A number from a few integers, the same every time: the grain of a line
+   comes out the same on every read, so a line that has not changed keeps
+   every one of its points. */
+function hash(a, b, c) {
+  let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 2147483647);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/* Lines that keep a solid edge (boxes, rings, underlines), and the heads
+   whose rule is the strong grain (as condense.css draws them without ink). */
+const SOLID = '.cd-step__box, .cal-box, .cd-slider__none, .pl-insert, .cd-link';
+const STRONG = '.cd-keys__head, .cd-panel__top';
+
+/* The charts, drawn into images: an SVG as it looks on the page, every fill
+   and stroke written onto a copy. Made once per look, then drawn each read. */
+const pictures = new Map();
+const SVG_PROPS = ['fill', 'stroke', 'stroke-width', 'opacity', 'fill-opacity', 'stroke-opacity', 'stroke-dasharray', 'stroke-linecap', 'display', 'visibility'];
+function picture(svg, w, h, late) {
+  const copy = svg.cloneNode(true);
+  const src = [svg, ...svg.querySelectorAll('*')], dst = [copy, ...copy.querySelectorAll('*')];
+  src.forEach((el, i) => {
+    const cs = getComputedStyle(el), d = dst[i];
+    for (const k of SVG_PROPS) d.setAttribute(k, cs.getPropertyValue(k));
+    d.removeAttribute('class');
+  });
+  copy.setAttribute('width', w); copy.setAttribute('height', h);
+  copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  copy.removeAttribute('style');
+  const key = new XMLSerializer().serializeToString(copy);
+  let p = pictures.get(key);
+  if (!p) {
+    if (pictures.size > 60) pictures.clear();
+    const img = new Image();
+    p = { img, ready: false };
+    img.onload = () => { p.ready = true; late?.(); };
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(key)}`;
+    pictures.set(key, p);
+  }
+  return p.ready ? p.img : null;
+}
+
 /**
  * Reads every visible letter under `roots` (and the words in their text
- * fields) into pixels, as the page lays them out now.
+ * fields), every line along an edge, every small mark (a dot, a bar, a box)
+ * and every chart into pixels, as the page lays them out now. The marks and
+ * charts it drew are tagged data-inked, so the page stops drawing them
+ * itself (condense.css); `late` is called when a chart's image is ready.
  *   paper  a canvas to draw on, the screen's size in device pixels
  * → { hx, hy, col, mv, n, movers }: each pixel's place, colour and mover
  *   (0: none, else 1 + its index in movers).
  */
-export function read(roots, paper, dpr) {
+export function read(roots, paper, dpr, late) {
   const W = paper.width, H = paper.height, ctx = paper.getContext('2d', { willReadFrequently: true });
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, W, H);
@@ -413,6 +458,8 @@ export function read(roots, paper, dpr) {
     ctx.save(); ctx.translate(x, base); ctx.scale(k, k); ctx.fillText(t, 0, 0); ctx.restore();
   };
   const range = document.createRange();
+  const inked = new Set();
+  const cutTo = (c) => { ctx.save(); ctx.beginPath(); ctx.rect(c.x0, c.y0, c.x1 - c.x0, c.y1 - c.y0); ctx.clip(); };
 
   for (root of roots) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -437,7 +484,13 @@ export function read(roots, paper, dpr) {
       // A line cut short with an ellipsis: where the cut comes, and whether it does.
       let ellEl = null;
       for (let e = el; e && e !== root; e = e.parentElement) { const es = styleOf(e); if (es.textOverflow === 'ellipsis' && es.overflowX !== 'visible') { ellEl = e; break; } }
-      const ellCut = ellEl && ellEl.scrollWidth > ellEl.clientWidth + 1 ? ellEl.getBoundingClientRect().right - parseFloat(styleOf(ellEl).paddingRight || 0) : null;
+      let ellCut = ellEl ? ellEl.getBoundingClientRect().right - (parseFloat(styleOf(ellEl).paddingRight) || 0) - (parseFloat(styleOf(ellEl).borderRightWidth) || 0) : null;
+      if (ellCut != null) {
+        // Cut short only if the words run past the edge.
+        range.selectNodeContents(node);
+        const rs = range.getClientRects();
+        if (!rs.length || rs[rs.length - 1].right <= ellCut + 0.5) ellCut = null;
+      }
 
       // On one line and as wide as the page made it: drawn in one go.
       let a0 = 0, a1 = text.length;
@@ -535,7 +588,118 @@ export function read(roots, paper, dpr) {
       if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
       label(mv, x0, y0, x1, y1);
     }
+
+    // Edges, marks and charts.
+    const all = root.querySelectorAll('*');
+    // Opaque panels laid over the screen hide what is under them.
+    const over = [];
+    for (const el of all) {
+      const s = styleOf(el);
+      if (s.position === 'static' || s.position === 'relative' || !opaque(s)) continue;
+      const b = el.getBoundingClientRect();
+      if (b.width * b.height > 1500) over.push({ el, b });
+    }
+    const under = (el, x, y) => over.some((o) => o.el !== el && !o.el.contains(el) && !el.contains(o.el) && x >= o.b.left && x <= o.b.right && y >= o.b.top && y <= o.b.bottom && (o.el.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING));
+    for (const el of all) {
+      if (el instanceof SVGElement && !(el instanceof SVGSVGElement)) continue;
+      const a = alphaOf(el);
+      if (a < 0.02) continue;
+      const b = el.getBoundingClientRect();
+      if (b.width <= 0 || b.height <= 0) continue;
+      const clip = clipOf(el.parentElement);
+      if (b.right < clip.x0 || b.left > clip.x1 || b.bottom < clip.y0 || b.top > clip.y1) continue;
+      if (b.right < 0 || b.left > vw || b.bottom < 0 || b.top > vh) continue;
+      if (under(el, b.left + b.width / 2, b.top + b.height / 2)) continue;
+      const s = styleOf(el), k = scaleOf(el);
+      // Its own box moves with what holds it (a scroller's own edges do not scroll).
+      let mv = moverOf(el);
+      if (mv && movers[mv - 1].el === el) mv = moverOf(el.parentElement);
+      const cut = b.left < clip.x0 || b.right > clip.x1 || b.top < clip.y0 || b.bottom > clip.y1;
+      if (cut) cutTo(clip);
+
+      if (el instanceof SVGSVGElement) {
+        const img = picture(el, Math.round(b.width * dpr), Math.round(b.height * dpr), late);
+        if (img) {
+          ctx.globalAlpha = a; ctx.drawImage(img, b.left, b.top, b.width, b.height); ctx.globalAlpha = 1;
+          label(mv, b.left, b.top, b.right, b.bottom);
+          inked.add(el);
+        }
+        if (cut) ctx.restore();
+        continue;
+      }
+
+      // A small mark with nothing in it: a dot, a bar, a knob.
+      const bg = parseColor(s.backgroundColor);
+      const leaf = !el.firstElementChild && !el.textContent.trim() && !/^(INPUT|TEXTAREA|CANVAS|IMG|VIDEO|SELECT|BUTTON)$/.test(el.tagName);
+      if (leaf && bg && bg[3] * a > 0.03 && s.backgroundImage === 'none' && (b.width * b.height <= 3000 || Math.min(b.width, b.height) <= 4)) {
+        const pr = s.borderTopLeftRadius;
+        const r = pr.endsWith('%') ? Math.min(b.width, b.height) / 2 : Math.min((parseFloat(pr) || 0) * k, b.width / 2, b.height / 2);
+        ctx.fillStyle = `rgba(${bg[0]},${bg[1]},${bg[2]},${bg[3] * a})`;
+        ctx.beginPath();
+        if (r > 0.5 && ctx.roundRect) ctx.roundRect(b.left, b.top, b.width, b.height, r); else ctx.rect(b.left, b.top, b.width, b.height);
+        ctx.fill();
+        label(mv, b.left, b.top, b.right, b.bottom);
+        inked.add(el);
+      }
+
+      // Its edges.
+      const sides = [['Top', 0], ['Right', 1], ['Bottom', 2], ['Left', 3]].map(([n, i]) => {
+        const w = parseFloat(s[`border${n}Width`]) || 0, c = w > 0 && s[`border${n}Style`] !== 'none' ? parseColor(s[`border${n}Color`]) : null;
+        return c && c[3] > 0 ? { i, w: w * k, c } : null;
+      });
+      if (sides.some(Boolean)) {
+        if (el.matches(SOLID)) {
+          const all4 = sides.every(Boolean), rad = parseFloat(s.borderTopLeftRadius) || 0, round = s.borderTopLeftRadius.endsWith('%') || rad > 0;
+          if (all4 && round && ctx.roundRect) {
+            const w = sides[0].w, c = sides[0].c, rr = s.borderTopLeftRadius.endsWith('%') ? Math.min(b.width, b.height) / 2 : rad * k;
+            ctx.strokeStyle = `rgba(${c[0]},${c[1]},${c[2]},${c[3] * a})`; ctx.lineWidth = w;
+            ctx.beginPath(); ctx.roundRect(b.left + w / 2, b.top + w / 2, b.width - w, b.height - w, Math.max(0, rr - w / 2)); ctx.stroke();
+          } else {
+            for (const sd of sides) {
+              if (!sd) continue;
+              ctx.fillStyle = `rgba(${sd.c[0]},${sd.c[1]},${sd.c[2]},${sd.c[3] * a})`;
+              if (sd.i === 0) ctx.fillRect(b.left, b.top, b.width, sd.w);
+              else if (sd.i === 2) ctx.fillRect(b.left, b.bottom - sd.w, b.width, sd.w);
+              else if (sd.i === 3) ctx.fillRect(b.left, b.top, sd.w, b.height);
+              else ctx.fillRect(b.right - sd.w, b.top, sd.w, b.height);
+            }
+          }
+        } else {
+          // The grain: a point every ~2px, a little off the line, brighter
+          // and dimmer stretches along it (as lib/condense/grain.js draws it).
+          const peak = el.matches(STRONG) ? 0.95 : 0.55;
+          for (const sd of sides) {
+            if (!sd) continue;
+            const flat = sd.i === 0 || sd.i === 2;
+            const len = flat ? b.width : b.height, gap = 2.1 * Math.max(1, sd.w);
+            const at = sd.i === 0 ? b.top + sd.w / 2 : sd.i === 2 ? b.bottom - sd.w / 2 : sd.i === 3 ? b.left + sd.w / 2 : b.right - sd.w / 2;
+            const start = flat ? b.left : b.top, seed = Math.round(len) * 4 + sd.i;
+            ctx.fillStyle = `rgb(${sd.c[0]},${sd.c[1]},${sd.c[2]})`;
+            for (let q = 0; q * gap < len; q++) {
+              const r1 = hash(q, seed, 1), r2 = hash(q, seed, 2), r3 = hash(q, seed, 3), r4 = hash(q, seed, 4);
+              const t = q * gap + r1 * 0.8 * gap;
+              if (t >= len) break;
+              const u = (q * gap) / 73;
+              const wave = 0.62 + 0.26 * Math.sin(u * 6.283 + seed) + 0.12 * Math.sin(u * 17.1 + seed * 0.7);
+              const off = (r2 + r3 - 1) * 0.8 * sd.w;
+              const sz = (0.7 + r4 * 0.7) * sd.w;
+              ctx.globalAlpha = Math.min(1, peak * (0.35 + 0.65 * r3) * wave) * a;
+              if (flat) ctx.fillRect(start + t - sz / 2, at + off - sz / 2, sz, sz);
+              else ctx.fillRect(at + off - sz / 2, start + t - sz / 2, sz, sz);
+            }
+            ctx.globalAlpha = 1;
+          }
+        }
+        label(mv, b.left - 2, b.top - 2, b.right + 2, b.bottom + 2);
+      }
+      if (cut) ctx.restore();
+    }
   }
+
+  // What was drawn here is no longer drawn by the page; what no longer is, is again.
+  for (const el of paper.inked || []) if (!inked.has(el)) el.removeAttribute('data-inked');
+  for (const el of inked) if (!el.hasAttribute('data-inked')) el.setAttribute('data-inked', '');
+  paper.inked = inked;
 
   // The pixels drawn become the points: each box read back on its own, a
   // pixel two boxes share taken once.

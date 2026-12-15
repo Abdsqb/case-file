@@ -1,5 +1,6 @@
 /**
- * Ink.jsx — the layer that draws the screens' words in points (lib/condense/ink.js).
+ * Ink.jsx — the layer that draws the screens' words, lines, marks and charts
+ * in points (lib/condense/ink.js).
  *
  * While it is on, the screen's own text keeps its place, its caret and its
  * selection but not its fill (`html[data-ink]` in condense.css), and this
@@ -50,7 +51,7 @@ export default function InkLayer({ on }) {
       last = performance.now();
       const roots = document.querySelectorAll(ROOTS);
       if (!roots.length) { ink.clear(); return; }
-      ink.setHomes(read(roots, paper, ink.dpr), pop);
+      ink.setHomes(read(roots, paper, ink.dpr, soon), pop);
       pop = false;
     };
     // Changes come in bursts: read at the next frame, then no more often than the spacing.
@@ -96,6 +97,7 @@ export default function InkLayer({ on }) {
       ink.stop();
       giveWords(ink.points());   // into the next screen's points
       delete html.dataset.ink;
+      for (const el of paper.inked || []) el.removeAttribute('data-inked');
       const ctx = canvas.getContext('2d');
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     };

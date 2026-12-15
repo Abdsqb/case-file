@@ -389,3 +389,10 @@ html[data-ink] .cd { -webkit-text-fill-color: transparent; }
 html[data-ink] .cd input::placeholder { -webkit-text-fill-color: transparent; }
 html[data-ink] .cd textarea { -webkit-text-fill-color: currentColor; }
 html[data-ink] .cd [data-ink-skip] { -webkit-text-fill-color: currentColor; }
+/* Its lines too: every edge in the screen is drawn by the layer, so the page's
+   own (the grain image, or a solid line) is swapped for a clear one. The
+   border keeps its colour and width, which is what the layer reads. Marks and
+   charts the layer drew (dots, bars, boxes, the load chart) are tagged
+   data-inked and not painted by the page, though they still take the pointer. */
+html[data-ink] .cd * { border-image: linear-gradient(transparent, transparent) 1 !important; }
+html[data-ink] .cd [data-inked] { filter: opacity(0) !important; }

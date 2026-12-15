@@ -20,6 +20,7 @@ import './lib/condense/grain.js';
 import NotesDrawer, { OPEN_NOTES } from './ui/NotesDrawer.jsx';
 import Streak from './ui/Streak.jsx';
 import TodayWindow from './ui/TodayWindow.jsx';
+import InkLayer from './ui/Ink.jsx';
 import CornerWheel from './ui/CornerWheel.jsx';
 import Sidebar from './ui/Sidebar.jsx';
 import { ICONS, NAV } from './ui/nav.js';
@@ -309,7 +310,9 @@ export default function App() {
       </Suspense>
     );
   }
-  if (full) return <>{full}{windows}</>;
+  /* The words, drawn in points: on the dashboard for now. It stays in the same
+     place in the tree from screen to screen, so it is not remounted. */
+  if (full) return <>{full}{windows}<InkLayer on={view === 'dashboard'} /></>;
 
   return (
     <>

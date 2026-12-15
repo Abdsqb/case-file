@@ -1,0 +1,84 @@
+/**
+ * Ink.jsx — the layer that draws a screen's words in points (lib/condense/ink.js).
+ *
+ * While it is on, the screen's own text keeps its place, its caret and its
+ * selection but not its fill (`html[data-ink]` in condense.css), and this
+ * reads the page again whenever anything on it changes: words, rows, a panel
+ * opening, a fade or a slide finishing, the window's size, the fonts
+ * arriving. Each read re-forms the points (see ink.js), and when nothing
+ * moves the layer stands still and costs nothing.
+ *
+ * It sits outside the screens, so it is not remounted when the screen
+ * changes: what was written on one screen re-forms into what is written on
+ * the next.
+ */
+
+import { useEffect, useRef } from 'react';
+import { Ink, read } from '../lib/condense/ink.js';
+import { giveWords } from '../lib/condense/handoff.js';
+
+const ROOT = '.cd';
+const SPACING_MS = 60;   // reads come no closer than this while things keep changing
+
+export default function InkLayer({ on }) {
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (!on) return undefined;
+    const canvas = ref.current;
+    const ink = new Ink(canvas);
+    const paper = document.createElement('canvas');
+    const html = document.documentElement;
+    html.dataset.ink = 'on';
+
+    let root = null, last = 0, timer = 0, raf = 0, gone = false;
+    const fit = () => {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      ink.resize(window.innerWidth, window.innerHeight, dpr);
+      paper.width = ink.W; paper.height = ink.H;
+    };
+    const now = () => {
+      raf = 0; timer = 0;
+      if (gone) return;
+      root = document.querySelector(ROOT);
+      if (!root) { ink.clear(); return; }
+      last = performance.now();
+      ink.setHomes(read(root, paper, ink.dpr));
+    };
+    // Changes come in bursts: read at the next frame, then no more often than SPACING_MS.
+    const soon = () => {
+      if (raf || timer) return;
+      const wait = SPACING_MS - (performance.now() - last);
+      if (wait > 0) timer = setTimeout(() => { timer = 0; raf = requestAnimationFrame(now); }, wait);
+      else raf = requestAnimationFrame(now);
+    };
+
+    fit();
+    const mo = new MutationObserver(soon);
+    const watch = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'value', 'placeholder', 'hidden', 'aria-hidden'] };
+    mo.observe(document.getElementById('root') || document.body, watch);
+    const onResize = () => { fit(); soon(); };
+    const opts = { capture: true, passive: true };
+    window.addEventListener('resize', onResize);
+    for (const t of ['transitionend', 'animationend', 'animationstart', 'transitionrun', 'scroll', 'input', 'focusin', 'focusout']) document.addEventListener(t, soon, opts);
+    document.fonts?.ready.then(soon);
+    document.fonts?.addEventListener?.('loadingdone', soon);
+    soon();
+
+    return () => {
+      gone = true;
+      mo.disconnect();
+      window.removeEventListener('resize', onResize);
+      for (const t of ['transitionend', 'animationend', 'animationstart', 'transitionrun', 'scroll', 'input', 'focusin', 'focusout']) document.removeEventListener(t, soon, opts);
+      document.fonts?.removeEventListener?.('loadingdone', soon);
+      clearTimeout(timer); cancelAnimationFrame(raf);
+      ink.stop();
+      giveWords(ink.points());   // into the next screen's points
+      delete html.dataset.ink;
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    };
+  }, [on]);
+
+  return <canvas ref={ref} className="ink-layer" aria-hidden="true" />;
+}

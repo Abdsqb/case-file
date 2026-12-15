@@ -380,3 +380,11 @@ html.motion-reduced .cd-tag.is-step { animation: none; }
 .cd-fieldmarks, .cd-side { transition: opacity 0.25s ease; }
 /* The fade-in must not hold opacity at 1 once it has run, or nothing above can dim them. */
 .cd .cd-tag.is-track, .cd .cd-side, .cd .cd-fieldmarks { animation-fill-mode: backwards; }
+
+/* The words drawn in points (ui/Ink.jsx): the layer over the screen, and the
+   screen's own text keeping its place, caret and selection but not its fill.
+   Text areas are left as they are. */
+.ink-layer { position: fixed; inset: 0; pointer-events: none; z-index: 41; }
+html[data-ink] .cd { -webkit-text-fill-color: transparent; }
+html[data-ink] .cd input::placeholder { -webkit-text-fill-color: transparent; }
+html[data-ink] .cd textarea { -webkit-text-fill-color: currentColor; }

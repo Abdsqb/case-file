@@ -34,7 +34,10 @@ export function collect(groups, frame) {
   return { n: k, x, y, a, sz, frame };
 }
 
-export function give(snap) { held = snap && snap.n > 200 ? { ...snap, at: performance.now() } : null; }
+export function give(snap) {
+  held = snap && snap.n > 200 ? { ...snap, at: performance.now() } : null;
+  if (held && words && performance.now() - words.at < 300) { held = join(held, words); words = null; }
+}
 
 export function take() {
   const s = held;
@@ -42,10 +45,23 @@ export function take() {
   return s && performance.now() - s.at < MAX_AGE_MS ? s : null;
 }
 
+/* The words on the screen (ui/Ink.jsx) go along too: whichever of the two is
+   let go of first waits a moment for the other, and the points of the words
+   join the snapshot, so the next screen gathers them in with the rest. */
+let words = null;
+export function giveWords(p) {
+  words = p && p.n ? { ...p, at: performance.now() } : null;
+  if (held && words && performance.now() - held.at < 300) { held = join(held, words); words = null; }
+}
+function join(snap, w) {
+  const n = snap.n + w.n, grow = (A, B, fill) => { const C = new Float32Array(n); C.set(A.subarray(0, snap.n)); if (B) C.set(B.subarray(0, w.n), snap.n); else C.fill(fill, snap.n); return C; };
+  return { ...snap, n, x: grow(snap.x, w.x), y: grow(snap.y, w.y), a: grow(snap.a, w.a), sz: grow(snap.sz, null, 1) };
+}
+
 /* ------------------------------ the clean morph ----------------------------- */
 
-/* A grid over points, for finding the nearest one quickly. */
-function nearest(xs, ys, n) {
+/* A grid over points, for finding the nearest one quickly: → (x, y, within?) → index, -1 with none (or none within). */
+export function nearest(xs, ys, n) {
   if (!n) return () => -1;
   // Cells about two points' spacing across: few points over a wide screen get big cells.
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -56,7 +72,7 @@ function nearest(xs, ys, n) {
     let l = cells.get(k); if (!l) cells.set(k, (l = [])); l.push(i);
   }
   const bx0 = Math.floor(x0 / C) + 2000, bx1 = Math.floor(x1 / C) + 2000, by0 = Math.floor(y0 / C) + 2000, by1 = Math.floor(y1 / C) + 2000;
-  return (x, y) => {
+  return (x, y, within = Infinity) => {
     const cx = Math.floor(x / C) + 2000, cy = Math.floor(y / C) + 2000;
     let best = -1, bd = Infinity;
     const look = (gx, gy) => {
@@ -67,6 +83,7 @@ function nearest(xs, ys, n) {
     // Rings of cells R out, from the first that can hold any; once something
     // is found, a ring past its distance settles it.
     const R0 = Math.max(0, bx0 - cx, cx - bx1, by0 - cy, cy - by1);
+    if ((R0 - 1) * C > within) return -1;
     for (let R = R0; R < R0 + 400; R++) {
       if (R === 0) look(cx, cy);
       else {
@@ -74,6 +91,7 @@ function nearest(xs, ys, n) {
         for (let d = -R + 1; d < R; d++) { look(cx - R, cy + d); look(cx + R, cy + d); }
       }
       if (best >= 0 && (R * C) ** 2 > bd) break;
+      if ((R - 1) * C > within) break;
       if (R > Math.max(cx - bx0, bx1 - cx, cy - by0, by1 - cy)) break;   // past every cell there is
     }
     return best;

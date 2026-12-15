@@ -310,9 +310,10 @@ export default function App() {
       </Suspense>
     );
   }
-  /* The words, drawn in points: on the dashboard for now. It stays in the same
-     place in the tree from screen to screen, so it is not remounted. */
-  if (full) return <>{full}{windows}<InkLayer on={view === 'dashboard'} /></>;
+  /* The words, drawn in points, on every screen of points. It stays in the
+     same place in the tree from screen to screen, so it is not remounted and
+     one screen's words re-form into the next one's. */
+  if (full) return <>{full}{windows}<InkLayer on /></>;
 
   return (
     <>

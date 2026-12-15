@@ -388,3 +388,4 @@ html.motion-reduced .cd-tag.is-step { animation: none; }
 html[data-ink] .cd { -webkit-text-fill-color: transparent; }
 html[data-ink] .cd input::placeholder { -webkit-text-fill-color: transparent; }
 html[data-ink] .cd textarea { -webkit-text-fill-color: currentColor; }
+html[data-ink] .cd [data-ink-skip] { -webkit-text-fill-color: currentColor; }

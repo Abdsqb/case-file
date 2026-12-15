@@ -96,29 +96,35 @@ function offsetText(e, now) {
 }
 /* A tracker's name tries a few places (either side, nudged up or down) and takes
    the one that covers no name already placed, no other bracket and stays on the
-   screen. Sets it.right, ax, ax0, top, x0, x1. */
+   screen. Where the screen is too narrow for the whole name (a phone), the name
+   is cut to the room there is rather than run off the edge.
+   Sets it.right, ax, ax0, top, x0, x1, chars (how many letters of the name). */
+const TAG_FIT = 7.9;   // px a letter of a tracker's name takes, letter-spacing and all
 function placeTag(it, placed, boxes, w) {
-  const tw = TAG_CH * Math.min(30, it.e.title.length + 4);
+  const need = Math.min(30, it.e.title.length + 4);
   let best = null;
   for (const right of [it.right, !it.right]) {
     for (const dy of [0, 28, -28, 56, -56, 84]) {
       const top = it.top0 + dy;
       const base = right ? it.x + it.s / 2 + 34 : it.x - it.s / 2 - 34;
       let ax = base;
+      const room = Math.floor(((right ? w - 12 - base : base - 12)) / TAG_FIT);
+      const chars = Math.min(need, room);
+      const tw = TAG_CH * chars;
       for (const b of boxes) {
         if (b.id === it.e.id || b.y1 < top || b.y0 > top + 23) continue;
         const x0 = right ? ax : ax - tw, x1 = right ? ax + tw : ax;
         if (x0 < b.x1 && x1 > b.x0) ax = right ? b.x1 + 4 : b.x0 - 4;
       }
       const x0 = right ? ax : ax - tw, x1 = right ? ax + tw : ax;
-      let cost = Math.abs(dy) * 0.6 + Math.abs(ax - base) * 0.3 + (right === it.right ? 0 : 30);
-      if (x0 < 12 || x1 > w - 12) cost += 1000;
+      let cost = Math.abs(dy) * 0.6 + Math.abs(ax - base) * 0.3 + (right === it.right ? 0 : 30) + (need - chars) * 6;
+      if (chars < 12 || x0 < 12 - TAG_CH * 2 || x1 > w - 12 + TAG_CH * 2) cost += 1000;
       if (top < 70) cost += 1000;
       for (const p of placed) if (x0 < p.x1 && x1 > p.x0 && top < p.top + 27 && top + 27 > p.top) cost += 500;
-      if (!best || cost < best.cost) best = { cost, right, ax, base, top, x0, x1 };
+      if (!best || cost < best.cost) best = { cost, right, ax, base, top, x0, x1, chars: Math.max(12, Math.min(chars, Math.floor((right ? w - 12 - ax : ax - 12) / TAG_FIT))) };
     }
   }
-  it.right = best.right; it.ax = best.ax; it.ax0 = best.base; it.top = best.top; it.x0 = best.x0; it.x1 = best.x1;
+  it.right = best.right; it.ax = best.ax; it.ax0 = best.base; it.top = best.top; it.x0 = best.x0; it.x1 = best.x1; it.chars = best.chars;
 }
 
 function agoText(ms, now) {
@@ -566,7 +572,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
 
   // Ring names step aside for trackers' names.
   const clearOfTracks = (x, y, w) => !trackLabels.some((t) => {
-    const tw = TAG_CH * Math.max(t.e.title.length + 4, 22);
+    const tw = TAG_CH * Math.min(t.chars ?? 99, Math.max(t.e.title.length + 4, 22));
     const x0 = t.right ? t.ax : t.ax - tw, x1 = t.right ? t.ax + tw : t.ax;
     return x < x1 && x + w > x0 && y < t.top + 28 && y + 16 > t.top;
   });
@@ -649,8 +655,8 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
           onPointerEnter={(ev) => { if (ev.pointerType === 'mouse' && engine.current && mode === 'field') { engine.current.hoverId = t.e.id; setHotId(t.e.id); } }}
           onPointerLeave={unhover}
         >
-          <div className="cd-l cd-bright">{pad2(t.num)} &nbsp;{short(t.e.title.toUpperCase(), 26)}</div>
-          <div className={`cd-l${t.e.dayDiff != null && t.e.dayDiff < 0 ? ' cd-late' : ''}`}>{offsetText(t.e, nowMs)} &nbsp;·&nbsp; {t.e.caseName.toUpperCase()}</div>
+          <div className="cd-l cd-bright">{pad2(t.num)} &nbsp;{short(t.e.title.toUpperCase(), Math.min(26, (t.chars || 30) - 4))}</div>
+          <div className={`cd-l${t.e.dayDiff != null && t.e.dayDiff < 0 ? ' cd-late' : ''}`}>{offsetText(t.e, nowMs)} &nbsp;·&nbsp; {short(t.e.caseName.toUpperCase(), Math.max(4, (t.chars || 40) - offsetText(t.e, nowMs).length - 5))}</div>
         </button>
       )) : null}
 

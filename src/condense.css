@@ -396,5 +396,8 @@ html[data-ink] .cd [data-ink-skip] { -webkit-text-fill-color: currentColor; }
    data-inked and not painted by the page, though they still take the pointer. */
 html[data-ink] .cd * { border-image: linear-gradient(transparent, transparent) 1 !important; }
 html[data-ink] .cd [data-inked] { filter: opacity(0) !important; }
+/* A box whose faint ground the points draw keeps it only behind its words,
+   which are not painted (what the read sees of it does not change). */
+html[data-ink] .cd [data-ink-bg] { -webkit-background-clip: text !important; background-clip: text !important; }
 /* A ::before or ::after the points draw (lib/condense/ink.js) is marked on its element. */
 html[data-ink] .cd [data-ink-pseudo*="b"]::before, html[data-ink] .cd [data-ink-pseudo*="a"]::after { filter: opacity(0) !important; }

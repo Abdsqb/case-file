@@ -99,6 +99,7 @@ export default function InkLayer({ on }) {
       delete html.dataset.ink;
       for (const el of paper.inked || []) el.removeAttribute('data-inked');
       for (const el of paper.pseudos || []) el.removeAttribute('data-ink-pseudo');
+      for (const el of paper.grounds || []) el.removeAttribute('data-ink-bg');
       const ctx = canvas.getContext('2d');
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     };

@@ -470,7 +470,7 @@ export function read(roots, paper, dpr, late) {
     ctx.save(); ctx.translate(x, base); ctx.scale(k, k); ctx.fillText(t, 0, 0); ctx.restore();
   };
   const range = document.createRange();
-  const inked = new Set(), handled = [];
+  const inked = new Set(), grounds = new Set(), handled = [];
   // The first or last stretch of an element's own words.
   const textEnd = (el, first) => {
     const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -480,6 +480,57 @@ export function read(roots, paper, dpr, late) {
     range.selectNodeContents(node);
     const rs = range.getClientRects();
     return rs.length ? rs[first ? 0 : rs.length - 1] : null;
+  };
+  // What a box is filled with: its colour, gradients that are one colour end
+  // to end (strokes), and rings of shadow with no blur. Null when it is
+  // filled some way not drawn here.
+  const fillsOf = (st, w, h, k) => {
+    const px = (v) => (parseFloat(v) || 0) * k;
+    const fills = [];
+    const pr = st.borderTopLeftRadius, rad = pr.endsWith('%') ? Math.min(w, h) / 2 : Math.min(px(pr), w / 2, h / 2);
+    const bg = parseColor(st.backgroundColor);
+    if (bg && bg[3] > 0) fills.push({ c: bg, x: 0, y: 0, w, h, r: rad });
+    if (st.backgroundImage !== 'none') {
+      const layers = st.backgroundImage.split(/,\s*(?=linear-gradient|radial-gradient|url|conic-gradient|repeating|image-set|cross-fade|none)/);
+      const pos = st.backgroundPosition.split(/,\s*/), size = st.backgroundSize.split(/,\s*/);
+      for (let i = 0; i < layers.length; i++) {
+        if (layers[i].trim() === 'none') continue;
+        const g = /^linear-gradient\((rgba?\([^)]*\)),\s*(rgba?\([^)]*\))\)$/.exec(layers[i].trim());
+        if (!g || g[1] !== g[2]) return null;
+        const c = parseColor(g[1]);
+        if (!c) return null;
+        const [sw, sh = 'auto'] = (size[i % size.length] || 'auto').split(' ');
+        const len = (v, full) => (v === 'auto' ? full : v.endsWith('%') ? (parseFloat(v) / 100) * full : px(v));
+        const lw = len(sw, w), lh = len(sh, h);
+        const [qx, qy = '50%'] = (pos[i % pos.length] || '0% 0%').split(' ');
+        const at = (v, room) => (v.endsWith('%') ? (parseFloat(v) / 100) * room : /^-?[\d.]+px$/.test(v) ? px(v) : NaN);
+        const lx = at(qx, w - lw), ly = at(qy, h - lh);
+        if (!isFinite(lx) || !isFinite(ly)) return null;
+        if (c[3] > 0) fills.push({ c, x: lx, y: ly, w: lw, h: lh, r: 0 });
+      }
+    }
+    if (st.boxShadow !== 'none') {
+      for (const one of st.boxShadow.split(/,\s*(?![^(]*\))/)) {
+        const m = /^(rgba?\([^)]*\))\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+([\d.]+)px\s+(-?[\d.]+)px(\s+inset)?$/.exec(one.trim());
+        if (!m || +m[2] !== 0 || +m[3] !== 0 || +m[4] !== 0) return null;
+        const c = parseColor(m[1]), sp = +m[5] * k;
+        if (c && c[3] > 0 && sp > 0) fills.push({ c, x: 0, y: 0, w, h, r: rad, ring: m[6] ? sp : -sp });
+      }
+    }
+    return fills;
+  };
+  const paint = (fills, x0, y0, a) => {
+    for (const f of fills) {
+      ctx.fillStyle = `rgba(${f.c[0]},${f.c[1]},${f.c[2]},${f.c[3] * a})`;
+      ctx.beginPath();
+      const box = (x, y, w, h, r) => { if (r > 0.5 && ctx.roundRect) ctx.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2)); else ctx.rect(x, y, w, h); };
+      if (!f.ring) { box(x0 + f.x, y0 + f.y, f.w, f.h, f.r); ctx.fill(); continue; }
+      // A ring: inside the box's edge (inset) or round it.
+      const o = Math.max(0, -f.ring), i = Math.max(0, f.ring);
+      box(x0 - o, y0 - o, f.w + 2 * o, f.h + 2 * o, f.r + o);
+      if (f.w - 2 * i > 0 && f.h - 2 * i > 0) box(x0 + i, y0 + i, f.w - 2 * i, f.h - 2 * i, Math.max(0, f.r - i));
+      ctx.fill('evenodd');
+    }
   };
   // A ::before or ::after: its box where the page puts it, its fill, its
   // solid gradient strokes, its words. False when it is drawn some way not
@@ -520,31 +571,8 @@ export function read(roots, paper, dpr, late) {
     } else return false;
     if (!(w > 0 && h > 0) || pa < 0.02) return true;
 
-    // What fills it: a colour, and gradients that are one colour end to end (strokes).
-    const fills = [];
-    const bg = parseColor(ps.backgroundColor);
-    if (bg && bg[3] > 0) {
-      const pr = ps.borderTopLeftRadius;
-      fills.push({ c: bg, x: 0, y: 0, w, h, r: pr.endsWith('%') ? Math.min(w, h) / 2 : Math.min(px(pr), w / 2, h / 2) });
-    }
-    if (ps.backgroundImage !== 'none') {
-      const layers = ps.backgroundImage.split(/,\s*(?=linear-gradient|radial-gradient|url|conic-gradient|repeating)/);
-      const pos = ps.backgroundPosition.split(/,\s*/), size = ps.backgroundSize.split(/,\s*/);
-      for (let i = 0; i < layers.length; i++) {
-        const g = /^linear-gradient\((rgba?\([^)]*\)),\s*(rgba?\([^)]*\))\)$/.exec(layers[i].trim());
-        if (!g || g[1] !== g[2]) return false;
-        const c = parseColor(g[1]);
-        if (!c) return false;
-        const [sw, sh = 'auto'] = (size[i % size.length] || 'auto').split(' ');
-        const len = (v, full) => (v === 'auto' ? full : v.endsWith('%') ? (parseFloat(v) / 100) * full : px(v));
-        const lw = len(sw, w), lh = len(sh, h);
-        const [qx, qy = '50%'] = (pos[i % pos.length] || '0% 0%').split(' ');
-        const at = (v, room) => (v.endsWith('%') ? (parseFloat(v) / 100) * room : /^-?[\d.]+px$/.test(v) ? px(v) : NaN);
-        const lx = at(qx, w - lw), ly = at(qy, h - lh);
-        if (!isFinite(lx) || !isFinite(ly)) return false;
-        fills.push({ c, x: lx, y: ly, w: lw, h: lh, r: 0 });
-      }
-    }
+    const fills = fillsOf(ps, w, h, k);
+    if (!fills) return false;
     if (!fills.length) return !words;
 
     // As it will stand once a change under way has finished (an underline drawing out).
@@ -558,12 +586,7 @@ export function read(roots, paper, dpr, late) {
       ctx.transform(mx.a, mx.b, mx.c, mx.d, mx.e * k, mx.f * k);
       ctx.translate(-(x0 + ox), -(y0 + oy));
     }
-    for (const f of fills) {
-      ctx.fillStyle = `rgba(${f.c[0]},${f.c[1]},${f.c[2]},${f.c[3] * pa})`;
-      ctx.beginPath();
-      if (f.r > 0.5 && ctx.roundRect) ctx.roundRect(x0 + f.x, y0 + f.y, f.w, f.h, f.r); else ctx.rect(x0 + f.x, y0 + f.y, f.w, f.h);
-      ctx.fill();
-    }
+    paint(fills, x0, y0, pa);
     ctx.restore();
     const grow = mx ? Math.max(Math.abs(mx.a), Math.abs(mx.d), 1) : 1;
     const cx = x0 + w / 2, cy = y0 + h / 2;
@@ -741,18 +764,22 @@ export function read(roots, paper, dpr, late) {
         continue;
       }
 
-      // A small mark with nothing in it: a dot, a bar, a knob.
-      const bg = parseColor(s.backgroundColor);
-      const leaf = !el.firstElementChild && !el.textContent.trim() && !/^(INPUT|TEXTAREA|CANVAS|IMG|VIDEO|SELECT|BUTTON)$/.test(el.tagName);
-      if (leaf && bg && bg[3] * a > 0.03 && s.backgroundImage === 'none' && (b.width * b.height <= 3000 || Math.min(b.width, b.height) <= 4)) {
-        const pr = s.borderTopLeftRadius;
-        const r = pr.endsWith('%') ? Math.min(b.width, b.height) / 2 : Math.min((parseFloat(pr) || 0) * k, b.width / 2, b.height / 2);
-        ctx.fillStyle = `rgba(${bg[0]},${bg[1]},${bg[2]},${bg[3] * a})`;
-        ctx.beginPath();
-        if (r > 0.5 && ctx.roundRect) ctx.roundRect(b.left, b.top, b.width, b.height, r); else ctx.rect(b.left, b.top, b.width, b.height);
-        ctx.fill();
-        label(mv, b.left, b.top, b.right, b.bottom);
-        inked.add(el);
+      // A small mark with nothing in it (a dot, a bar, a knob), a thin bar
+      // with its fill inside, or the faint ground of a box and the strokes
+      // on it.
+      const fills = s.backgroundColor === 'rgba(0, 0, 0, 0)' && s.backgroundImage === 'none' && s.boxShadow === 'none' ? null : fillsOf(s, b.width, b.height, k);
+      if (fills && fills.length) {
+        const bare = !el.textContent.trim() && !/^(INPUT|TEXTAREA|CANVAS|IMG|VIDEO|SELECT|BUTTON)$/.test(el.tagName);
+        const small = b.width * b.height <= 3000 || Math.min(b.width, b.height) <= 4;
+        const mark = bare && small && (!el.firstElementChild || (Math.min(b.width, b.height) <= 4 && !el.querySelector('svg, canvas, img, video, input, textarea, select, button')));
+        // A box's ground is drawn only while it is faint: a dark, solid one
+        // is there to hide what is under it, and the page keeps it.
+        const ground = !mark && s.boxShadow === 'none' && (parseColor(s.backgroundColor)?.[3] ?? 0) <= 0.5;
+        if (mark || ground) {
+          paint(fills, b.left, b.top, a);
+          label(mv, b.left, b.top, b.right, b.bottom);
+          (mark ? inked : grounds).add(el);
+        }
       }
 
       // Its edges.
@@ -820,6 +847,9 @@ export function read(roots, paper, dpr, late) {
   for (const el of paper.inked || []) if (!inked.has(el)) el.removeAttribute('data-inked');
   for (const el of inked) if (!el.hasAttribute('data-inked')) el.setAttribute('data-inked', '');
   paper.inked = inked;
+  for (const el of paper.grounds || []) if (!grounds.has(el)) el.removeAttribute('data-ink-bg');
+  for (const el of grounds) if (!el.hasAttribute('data-ink-bg')) el.setAttribute('data-ink-bg', '');
+  paper.grounds = grounds;
   const marks = new Map();
   for (const [el, pe] of handled) marks.set(el, (marks.get(el) || '') + (pe === '::before' ? 'b' : 'a'));
   for (const el of paper.pseudos || []) if (!marks.has(el)) el.removeAttribute('data-ink-pseudo');

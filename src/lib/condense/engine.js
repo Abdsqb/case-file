@@ -26,7 +26,7 @@
  */
 
 import { hash } from './model.js';
-import { collect, take } from './handoff.js';
+import { collect, matchStarts, take } from './handoff.js';
 
 const INK = 'rgb(236,236,232)';
 const BG = '#050506';
@@ -316,13 +316,11 @@ export class Cloud {
     const oldStart = this.entStart || new Map();
     this.model = model;
     const r = rng(11);
-    // Arriving from another screen of points: start every point at one of its,
-    // each of its points used once before any is used twice (in a random
-    // order, so the picture comes apart and re-forms rather than sliding).
+    // Arriving from another screen of points: every point starts at the
+    // matching place in it and slides to its own (handoff.js matchStarts).
     const snap = first ? this.snap : null;
     this.snap = null;
     const sr = rng(4517);
-    const order = snap ? shuffled(snap.n, sr) : null;
     if (snap) { this.arriveFrom = snap.frame; this.arriveAt = performance.now(); }
     const cases = model.cases;
     const scale = this.R / 400;
@@ -356,7 +354,7 @@ export class Cloud {
     const put = (x, y, a, sz, k, kind, ent) => {
       g.hx[i] = x; g.hy[i] = y; g.a[i] = a; g.sz[i] = sz; g.k[i] = k; g.d[i] = dampFor(k); g.kind[i] = kind; g.ent[i] = ent; g.ph[i] = r() * 6.283;
       // The first time, everything gathers out of a soft puff at the middle.
-      if (snap) { const j = order[i % snap.n]; g.x[i] = snap.x[j]; g.y[i] = snap.y[j]; }
+      if (snap) { g.x[i] = x; g.y[i] = y; }   // placed below, once every home is known
       else {
         const gather = first && kind !== 0;   // the background grain is simply there
         g.x[i] = gather ? this.cx + (x - this.cx) * 0.12 + gauss(r) * 18 : x; g.y[i] = gather ? this.cy + (y - this.cy) * 0.12 + gauss(r) * 18 : y;
@@ -430,10 +428,13 @@ export class Cloud {
     const linkSpan = [linkStart, i - linkStart];
     g.n = i;
     this.cloud = g;
-    // More points came over than the cloud has places for: the rest fly to
-    // points of it, spread over the whole of it as the others are, and join them.
-    if (snap && snap.n > g.n) {
-      for (let q = g.n; q < snap.n; q++) { const s = order[q]; this.merge(snap.x[s], snap.y[s], (sr() * g.n) | 0, sr); }
+    if (snap) {
+      const h = this.field.side / 2, fr = { x0: this.cx - h, y0: this.cy - h, x1: this.cx + h, y1: this.cy + h };
+      const { from, extra } = matchStarts(snap, g.n, (j) => [g.hx[j], g.hy[j]], fr);
+      for (let j = 0; j < g.n; j++) { g.x[j] = snap.x[from[j]]; g.y[j] = snap.y[from[j]]; }
+      // More points came over than the cloud has places for: each of the rest
+      // slides to the home beside its place and joins it.
+      for (const [q, j] of extra) this.merge(snap.x[q], snap.y[q], j, sr);
     }
     if (keep && !first) {
       /* An entry gone (closed, deleted, out of the filter): its points are the

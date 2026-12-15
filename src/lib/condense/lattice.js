@@ -31,8 +31,8 @@
  * size, and fades only once it has landed there, so it joins the picture.
  */
 
-import { ARRIVE_MS, dampFor, easeOut, gauss, group, homesNear, rng, ruledRect, shuffled } from './engine.js';
-import { collect, take } from './handoff.js';
+import { ARRIVE_MS, dampFor, easeOut, gauss, group, homesNear, rng, ruledRect } from './engine.js';
+import { collect, matchStarts, take } from './handoff.js';
 
 const INK = 'rgb(236,236,232)';
 const BG = '#050506';
@@ -179,21 +179,19 @@ export class Lattice {
     // Where each point starts.
     const now = performance.now();
     if (snap) {
-      // From the screen before: every point starts at one of its points, each
-      // of them used once before any is used twice, in a random order so the
-      // picture comes apart and re-forms rather than sliding.
-      const sr = rng(4517), order = shuffled(snap.n, sr);
+      // From the screen before: every point starts at the matching place in
+      // it (handoff.js matchStarts) and slides from there to its own, so the
+      // one picture reshapes into the other.
+      const sr = rng(4517);
+      const { from, extra } = matchStarts(snap, g.n, (j) => this.homeOnScreen(g, j), frame);
       for (let j = 0; j < g.n; j++) {
-        const s = order[j % snap.n];
+        const s = from[j];
         if (this.onBoard(g.kind[j])) [g.x[j], g.y[j]] = this.toBoard(snap.x[s], snap.y[s]);
         else { g.x[j] = snap.x[s]; g.y[j] = snap.y[s]; }
       }
-      // More came over than this picture has places for: the rest fly to
-      // points of it, spread over the whole of it as the others are, and join.
-      if (snap.n > g.n) {
-        const homes = this.homesOf(g, frame);
-        if (homes.length) for (let q = g.n; q < snap.n; q++) { const s = order[q]; this.merge(g, homes[(sr() * homes.length) | 0], snap.x[s], snap.y[s], sr); }
-      }
+      // More came over than this picture has places for: each of the rest
+      // slides to the home beside its place and joins it.
+      for (const [s, j] of extra) this.merge(g, j, snap.x[s], snap.y[s], sr);
       this.from = snap.frame; this.fromAt = now;
     } else if (first) {
       // From nothing: the lines condense out of a loose scatter around them.

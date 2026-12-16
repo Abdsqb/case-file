@@ -811,27 +811,28 @@ export function read(roots, paper, dpr, late) {
             }
           }
         } else {
-          // The grain: a point every ~2px, a little off the line, brighter
-          // and dimmer stretches along it (as lib/condense/grain.js draws it).
-          const peak = el.matches(STRONG) ? 0.95 : 0.55;
+          // A grained line: every pixel along it lit, each a little brighter
+          // or dimmer, and now and then a point just off it, so it reads as a
+          // solid line made of points.
+          const peak = el.matches(STRONG) ? 1 : 0.7;
           for (const sd of sides) {
             if (!sd) continue;
             const flat = sd.i === 0 || sd.i === 2;
-            const len = flat ? b.width : b.height, gap = 2.1 * Math.max(1, sd.w);
-            const at = sd.i === 0 ? b.top + sd.w / 2 : sd.i === 2 ? b.bottom - sd.w / 2 : sd.i === 3 ? b.left + sd.w / 2 : b.right - sd.w / 2;
-            const start = flat ? b.left : b.top, seed = Math.round(len) * 4 + sd.i;
+            const len = Math.round(flat ? b.width : b.height), w = Math.max(1, Math.round(sd.w));
+            const at = Math.round(sd.i === 0 ? b.top : sd.i === 2 ? b.bottom - w : sd.i === 3 ? b.left : b.right - w);
+            const start = Math.round(flat ? b.left : b.top), seed = len * 4 + sd.i;
             ctx.fillStyle = `rgb(${sd.c[0]},${sd.c[1]},${sd.c[2]})`;
-            for (let q = 0; q * gap < len; q++) {
-              const r1 = hash(q, seed, 1), r2 = hash(q, seed, 2), r3 = hash(q, seed, 3), r4 = hash(q, seed, 4);
-              const t = q * gap + r1 * 0.8 * gap;
-              if (t >= len) break;
-              const u = (q * gap) / 73;
-              const wave = 0.62 + 0.26 * Math.sin(u * 6.283 + seed) + 0.12 * Math.sin(u * 17.1 + seed * 0.7);
-              const off = (r2 + r3 - 1) * 0.8 * sd.w;
-              const sz = (0.7 + r4 * 0.7) * sd.w;
-              ctx.globalAlpha = Math.min(1, peak * (0.35 + 0.65 * r3) * wave) * a;
-              if (flat) ctx.fillRect(start + t - sz / 2, at + off - sz / 2, sz, sz);
-              else ctx.fillRect(at + off - sz / 2, start + t - sz / 2, sz, sz);
+            for (let q = 0; q < len; q++) {
+              const r1 = hash(q, seed, 1), r3 = hash(q, seed, 3);
+              const u = q / 73;
+              const wave = 0.86 + 0.1 * Math.sin(u * 6.283 + seed) + 0.04 * Math.sin(u * 17.1 + seed * 0.7);
+              ctx.globalAlpha = Math.min(1, peak * (0.7 + 0.3 * r3) * wave) * a;
+              if (flat) ctx.fillRect(start + q, at, 1, w); else ctx.fillRect(at, start + q, w, 1);
+              if (r1 < 0.08) {   // a stray point beside the line
+                const side = r1 < 0.04 ? -1 : w;
+                ctx.globalAlpha = peak * 0.35 * a;
+                if (flat) ctx.fillRect(start + q, at + side, 1, 1); else ctx.fillRect(at + side, start + q, 1, 1);
+              }
             }
             ctx.globalAlpha = 1;
           }

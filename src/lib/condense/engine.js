@@ -12,7 +12,7 @@
  * with its steps as smaller clouds around it. Closing lets them go back.
  *
  * Groups of points, each a set of typed arrays:
- *   cloud   the archive (grain, a lobe of haze per case, the core, the knots)
+ *   cloud   the archive: the entries (nuclei) and the lines between them
  *   detail  the opened entry and its steps
  *   free    a new sentence streaming in, a finished entry breaking up
  * Every point springs toward a home with damping set from its stiffness, so
@@ -322,12 +322,8 @@ export class Cloud {
     const sr = rng(4517);
     if (snap) { this.arriveFrom = snap.frame; this.arriveAt = performance.now(); }
     const cases = model.cases;
-    const scale = this.R / 400;
-    const area = (this.w * this.h) / (1280 * 800);
 
-    // Background dust: sparse, and the points are at the entries, not between them.
-    const haze = 450, warmth = 126;
-    const grain = Math.round(900 * area);
+    // Nothing but the entries and the lines between them: no dust.
     // Each entry is a nucleus (above), a little wider the bigger it
     // is, set apart from any it would land on (spread()).
     const knots = model.entries.map((e) => {
@@ -347,7 +343,7 @@ export class Cloud {
     const linkPer = Math.min(LINE.per, 3000 / (linkLen || 1));   // a guard: a few thousand points at most
     const linkN = links.map((c) => Math.max(5, Math.round(c.len * linkPer)));
     const linkTotal = linkN.reduce((t, n) => t + n, 0);
-    const total = grain + haze + warmth + knots.reduce((t, k) => t + k.nodes + k.lines + 1, 0) + linkTotal + 8;
+    const total = knots.reduce((t, k) => t + k.nodes + k.lines + 1, 0) + linkTotal + 8;
     const g = group(total, ['kind', 'ent', 'la', 'lb']);
     let i = 0;
     const put = (x, y, a, sz, k, kind, ent) => {
@@ -360,31 +356,6 @@ export class Cloud {
       }
       i++;
     };
-    for (let j = 0; j < grain; j++) put(r() * this.w, r() * this.h, 0.04 + r() * 0.09, 0.8 + r() * 0.6, 0.02, 0, -1);
-    // Haze: an abstract scatter, not wedges. Points are drawn at random inside
-    // the frame and kept in proportion to a soft density: a few slow waves that
-    // make uneven clumps and voids, plus a wide glow around every entry, a
-    // little more toward the middle. Nothing radiates, so no spokes or web.
-    const half = this.R / 0.94;
-    const waves = Array.from({ length: 5 }, () => { const t = r() * 6.283, f = (1.4 + r() * 2.6) / half; return [Math.cos(t) * f, Math.sin(t) * f, r() * 6.283, 0.5 + r() * 0.5]; });
-    const glows = model.entries.map((e, ei) => { const { kx: x, ky: y } = knots[ei]; return [x, y, (34 + Math.sqrt(e.size) * 4) * scale * 0.75, e.due == null ? 0.45 : 1]; });
-    const density = (x, y) => {
-      let n = 0; for (const [fx, fy, ph, w] of waves) n += Math.sin(x * fx + y * fy + ph) * w;
-      let d = 0.008 + Math.max(0, n) * 0.015;
-      for (const [gx, gy, sg, w] of glows) { const q = ((x - gx) ** 2 + (y - gy) ** 2) / (2 * sg * sg); if (q < 9) d += Math.exp(-q) * w; }
-      const rc = Math.hypot(x - this.cx, y - this.cy) / this.R;
-      return d * (1.15 - 0.45 * Math.min(1, rc));
-    };
-    let tries = 0;
-    for (let j = 0; j < haze && tries < haze * 40; tries++) {
-      const x = this.cx + (r() * 2 - 1) * half * 0.98, y = this.cy + (r() * 2 - 1) * half * 0.98;
-      const d = density(x, y);
-      if (r() * 1.6 > d) continue;
-      put(x, y, Math.min(0.75, (0.1 + r() * 0.3) * (0.55 + d * 0.6)), 0.7 + r() * 1.1, 0.02 + r() * 0.02, 1, -1);
-      j++;
-    }
-    // A faint warmth at the middle, where now is.
-    for (let j = 0; j < warmth; j++) { const [x, y] = this.polar(r() * 360, Math.abs(gauss(r)) * 0.07); put(x, y, 0.2 + r() * 0.45, 0.8 + r() * 0.9, 0.04, 2, -1); }
 
     this.pos = new Map(); this.knotR = new Map(); this.entIndex = new Map(); this.lateIds = [];
     const starts = new Map();

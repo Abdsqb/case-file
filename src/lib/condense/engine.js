@@ -118,23 +118,26 @@ function straight(A, B) {
 const onCurve = (c, u) => { const w = 1 - u; return [w * w * c.ax + 2 * w * u * c.cx + u * u * c.bx, w * w * c.ay + 2 * w * u * c.cy + u * u * c.by]; };
 
 /**
- * An entry as a nucleus: a disk of points round a bright core, the disk
- * filled clockwise from the top by how much of it is done (each subtask
- * done, a slice). An entry with no subtasks is a solid disk near as wide. Seeded by
- * the entry, so its points keep their places from one visit to the next and
- * only brighten as subtasks get done.
+ * An entry as a grid: a small block of points per subtask, laid out in a
+ * square, bright when the subtask is done and faint until then. An entry with
+ * no subtasks is one solid block. Every point sits on a fine lattice, so the
+ * blocks read crisp even at a few pixels across, and nothing moves when a
+ * subtask is done: its block only brightens.
  */
-const NUCLEUS = { density: 0.26, on: 0.92, off: 0.22, core: 10 };
-function nucleus(r, R, subs = []) {
-  const m = subs.length, done = subs.filter((t) => t.completed).length;
-  const rr = m ? R * 0.75 : R * 0.7, f = m ? done / m : 1;
-  const n = Math.max(24, Math.round(Math.PI * rr * rr * NUCLEUS.density));
+const GRID = { on: 0.92, off: 0.2, step: 1.6, gap: 1.6 };
+function gridOf(R, subs = []) {
+  const m = subs.length, k = m || 1;
+  const c = Math.ceil(Math.sqrt(k));
+  // A block's side: the grid spans about the knot's width, but a block never
+  // gets so small its points merge or so big it reads as a slab.
+  const cell = m ? Math.max(4, Math.min(8, (R * 2.1) / c)) : Math.max(6, R * 1.5);
+  const per = Math.max(2, Math.round((cell - GRID.gap) / GRID.step) + 1);
+  const span = (per - 1) * GRID.step, w = c * cell - GRID.gap, rows = Math.ceil(k / c), h = rows * cell - GRID.gap;
   const P = [];
-  for (let j = 0; j < n; j++) {
-    const t = Math.sqrt(r()) * rr, a = r() * 6.283;
-    // Clockwise from the top: the share of the turn this point sits at.
-    const at = (((a + Math.PI / 2) % 6.283) + 6.283) % 6.283 / 6.283;
-    P.push([Math.cos(a) * t, Math.sin(a) * t, at < f]);
+  for (let i = 0; i < k; i++) {
+    const on = !m || !!subs[i].completed;
+    const x0 = -w / 2 + (i % c) * cell + (cell - GRID.gap - span) / 2, y0 = -h / 2 + Math.floor(i / c) * cell + (cell - GRID.gap - span) / 2;
+    for (let a = 0; a < per; a++) for (let b = 0; b < per; b++) P.push([x0 + a * GRID.step, y0 + b * GRID.step, on]);
   }
   return P;
 }
@@ -324,7 +327,7 @@ export class Cloud {
     const cases = model.cases;
 
     // Nothing but the entries and the lines between them: no dust.
-    // Each entry is a nucleus (above), a little wider the bigger it
+    // Each entry is a grid (above), a little wider the bigger it
     // is, set apart from any it would land on (spread()).
     const knots = model.entries.map((e) => {
       const [kx, ky] = this.polar(e.angle, e.rn);
@@ -334,8 +337,8 @@ export class Cloud {
     model.entries.forEach((e, ei) => {
       const k = knots[ei];
       k.kr = rng(hash(e.id));
-      k.disk = nucleus(k.kr, k.R, e.subs);
-      k.nodes = k.disk.length + NUCLEUS.core;
+      k.disk = gridOf(k.R, e.subs);
+      k.nodes = k.disk.length;
       k.lines = 0;
     });
     const links = caseLinks(model.entries, knots);
@@ -367,13 +370,11 @@ export class Cloud {
       this.knotR.set(e.id, R);
       starts.set(e.id, [i, nodes + lines]);
       const dim = e.due == null ? 0.6 : 1;
-      // Its disk: done slices bright, the rest faint; then the core, a crisp star.
+      // Its blocks: done ones bright, the rest faint.
       for (const [dx, dy, on] of disk) {
-        put(kx + dx, ky + dy, (on ? NUCLEUS.on : NUCLEUS.off) * (0.8 + 0.2 * kr()) * dim, 1 + kr() * 0.35, 0.025 + kr() * 0.03, 3, ei);
+        put(kx + dx, ky + dy, (on ? GRID.on : GRID.off) * (0.9 + 0.1 * kr()) * dim, 1.15, 0.025 + kr() * 0.02, 3, ei);
       }
-      const sv = Math.max(0.45, 0.05 * R);
-      for (let j = 0; j < NUCLEUS.core; j++) put(kx + gauss(kr) * sv, ky + gauss(kr) * sv, (0.85 + 0.15 * kr()) * dim, 1.2 + kr() * 0.4, 0.025 + kr() * 0.03, 3, ei);
-      put(kx, ky, 1, 3, 0.05, 4, ei);
+      put(kx, ky, 0, 1, 0.05, 4, ei);   // its centre, kept as a point (unseen) for the morph's count
     });
     // The lines between entries of a case: the same lines, belonging to both.
     const linkStart = i;
@@ -686,7 +687,9 @@ export class Cloud {
     for (let i = 0; i < g.n; i++) {
       const kind = g.kind[i];
       const drift = kind === 1 ? 2.2 : kind === 0 ? 2.6 : 0.9;
-      let tx = g.hx[i] + Math.sin(T * 0.5 + g.ph[i]) * drift * amp, ty = g.hy[i] + Math.cos(T * 0.42 + g.ph[i] * 1.3) * drift * amp;
+      // An entry's points sway together, so its grid stays a grid.
+      const ph = kind === 3 ? g.ent[i] * 1.7 : g.ph[i];
+      let tx = g.hx[i] + Math.sin(T * 0.5 + ph) * drift * amp, ty = g.hy[i] + Math.cos(T * 0.42 + ph * 1.3) * drift * amp;
       if (drag && g.ent[i] === dragEi) { tx += drag.dx; ty += drag.dy; }
       const hot = hv && g.ent[i] === hiEi;
       if (hot) ty -= 4 * hv;

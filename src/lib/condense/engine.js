@@ -121,23 +121,25 @@ function curve(A, B, side) {
 const onCurve = (c, u) => { const w = 1 - u; return [w * w * c.ax + 2 * w * u * c.cx + u * u * c.bx, w * w * c.ay + 2 * w * u * c.cy + u * u * c.by]; };
 
 /**
- * An entry as a small synapse: a node at its middle for the entry itself and
- * one round it for each of its subtasks, each joined to the middle by a curve.
- * An entry with no subtasks is a lone star. A subtask that is done is a dim
- * node (as in the opened entry), so the cloud shows how far along each is.
- * Seeded by the entry, so it keeps its shape from one visit to the next.
+ * An entry as a nucleus: a disk of points round a bright core, the disk
+ * filled clockwise from the top by how much of it is done (each subtask
+ * done, a slice). An entry with no subtasks is a small solid disk. Seeded by
+ * the entry, so its points keep their places from one visit to the next and
+ * only brighten as subtasks get done.
  */
-function synapse(r, R, subs = []) {
-  const m = subs.length, a0 = r() * 6.283, V = [[0, 0, false]], E = [];
-  for (let k = 0; k < m; k++) {
-    // Many subtasks take two rings, so their nodes do not run together.
-    const ring = m > 8 && k % 2 ? 0.58 : 0.8;
-    const a = a0 + (k / m) * 6.283 + (r() - 0.5) * Math.min(0.9, 4 / m), d = (ring + r() * 0.15) * R;
-    const done = !!subs[k].completed;
-    V.push([Math.cos(a) * d, Math.sin(a) * d, done]);
-    E.push({ ...curve(V[0], V[k + 1], k % 2 ? 1 : -1), done });
+const NUCLEUS = { density: 0.26, on: 0.92, off: 0.22, core: 10 };
+function nucleus(r, R, subs = []) {
+  const m = subs.length, done = subs.filter((t) => t.completed).length;
+  const rr = m ? R * 0.75 : R * 0.4, f = m ? done / m : 1;
+  const n = Math.max(24, Math.round(Math.PI * rr * rr * (m ? NUCLEUS.density : NUCLEUS.density * 1.3)));
+  const P = [];
+  for (let j = 0; j < n; j++) {
+    const t = Math.sqrt(r()) * rr, a = r() * 6.283;
+    // Clockwise from the top: the share of the turn this point sits at.
+    const at = (((a + Math.PI / 2) % 6.283) + 6.283) % 6.283 / 6.283;
+    P.push([Math.cos(a) * t, Math.sin(a) * t, at < f]);
   }
-  return { V, E, len: E.reduce((t, c) => t + c.len, 0) };
+  return P;
 }
 
 /*
@@ -329,7 +331,7 @@ export class Cloud {
     // Background dust: sparse, and the points are at the entries, not between them.
     const haze = 450, warmth = 126;
     const grain = Math.round(900 * area);
-    // Each entry is a small synapse (above), a little wider the bigger it
+    // Each entry is a nucleus (above), a little wider the bigger it
     // is, set apart from any it would land on (spread()).
     const knots = model.entries.map((e) => {
       const [kx, ky] = this.polar(e.angle, e.rn);
@@ -339,9 +341,9 @@ export class Cloud {
     model.entries.forEach((e, ei) => {
       const k = knots[ei];
       k.kr = rng(hash(e.id));
-      k.syn = synapse(k.kr, k.R, e.subs);
-      k.nodes = k.syn.V.length * 6 + Math.round(k.R * 0.8);
-      k.lines = Math.round(k.syn.len * LINE.per);
+      k.disk = nucleus(k.kr, k.R, e.subs);
+      k.nodes = k.disk.length + NUCLEUS.core;
+      k.lines = 0;
     });
     const links = caseLinks(model.entries, knots);
     const linkLen = links.reduce((t, c) => t + c.len, 0);
@@ -390,28 +392,19 @@ export class Cloud {
     this.pos = new Map(); this.knotR = new Map(); this.entIndex = new Map(); this.lateIds = [];
     const starts = new Map();
     model.entries.forEach((e, ei) => {
-      const { kr, R, syn, kx, ky, nodes, lines } = knots[ei];
-      const { V } = syn;
+      const { kr, R, disk, kx, ky, nodes, lines } = knots[ei];
       this.pos.set(e.id, [kx, ky]);
       this.entIndex.set(e.id, ei);
       if (e.dayDiff != null && e.dayDiff < 0) this.lateIds.push(e.id);
       this.knotR.set(e.id, R);
       starts.set(e.id, [i, nodes + lines]);
       const dim = e.due == null ? 0.6 : 1;
-      // Its nodes: crisp stars, the middle one with twice the points of the
-      // others; a subtask that is done, dim.
+      // Its disk: done slices bright, the rest faint; then the core, a crisp star.
+      for (const [dx, dy, on] of disk) {
+        put(kx + dx, ky + dy, (on ? NUCLEUS.on : NUCLEUS.off) * (0.8 + 0.2 * kr()) * dim, 1 + kr() * 0.35, 0.025 + kr() * 0.03, 3, ei);
+      }
       const sv = Math.max(0.45, 0.05 * R);
-      for (let j = 0; j < nodes; j++) {
-        const k = j % (V.length + 1), v = k === V.length ? 0 : k;
-        put(kx + V[v][0] + gauss(kr) * sv, ky + V[v][1] + gauss(kr) * sv, (v === 0 ? 1 : V[v][2] ? 0.3 : 0.85) * (0.85 + 0.15 * kr()) * dim, 1.2 + kr() * 0.4, 0.025 + kr() * 0.03, 3, ei);
-      }
-      // Its lines.
-      for (let j = 0; j < lines; j++) {
-        let x = kr() * syn.len, c = syn.E[0];
-        for (const q of syn.E) { c = q; x -= q.len; if (x <= 0) break; }
-        const [px, py] = onCurve(c, kr());
-        put(kx + px + gauss(kr) * 0.3, ky + py + gauss(kr) * 0.3, LINE.a * (0.8 + 0.2 * kr()) * dim * (c.done ? 0.55 : 1), 0.9 + kr() * 0.3, 0.025 + kr() * 0.02, 3, ei);
-      }
+      for (let j = 0; j < NUCLEUS.core; j++) put(kx + gauss(kr) * sv, ky + gauss(kr) * sv, (0.85 + 0.15 * kr()) * dim, 1.2 + kr() * 0.4, 0.025 + kr() * 0.03, 3, ei);
       put(kx, ky, 1, 3, 0.05, 4, ei);
     });
     // The lines between entries of a case: the same lines, belonging to both.

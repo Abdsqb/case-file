@@ -110,7 +110,8 @@ export function homesNear(n, at, use, r) {
 
 /* A line of points: a link between two entries. Links within a case are
    bright; those that join the cases into one web are dimmer. */
-const LINE = { per: 0.9, a: 0.75, crossPer: 0.8, crossA: 0.34 };   // points per px along it; how bright
+// Every link alike, within a case or across: points per px along it, and how bright.
+const LINE = { per: 0.9, a: 0.75, crossPer: 0.9, crossA: 0.75 };
 
 /* Layers: the field tipped back and pulled apart into a pane per case, each
    turned so its own slice of the field faces the eye. tilt and yaw in
@@ -221,6 +222,20 @@ function webLinks(entries, knots) {
   for (let i = 0; i < entries.length; i++) {
     const near = entries.map((_, j) => j).filter((j) => j !== i).sort((p, q) => dist(i, p) - dist(i, q)).slice(0, WEB_NEAR);
     for (const j of near) add(i, j, caseOf(i) === caseOf(j));
+  }
+  // Everything in one web: where the links so far leave separate groups, the
+  // shortest gap between two groups is bridged, until there is only one.
+  const root = entries.map((_, i) => i);
+  const find = (i) => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
+  for (const { a, b } of pairs.values()) root[find(a)] = find(b);
+  const gaps = [];
+  for (let i = 0; i < entries.length; i++) for (let j = i + 1; j < entries.length; j++) gaps.push([i, j, dist(i, j)]);
+  gaps.sort((p, q) => p[2] - q[2]);
+  for (const [i, j] of gaps) {
+    const ri = find(i), rj = find(j);
+    if (ri === rj) continue;
+    root[ri] = rj;
+    add(i, j, caseOf(i) === caseOf(j));
   }
   const out = [];
   for (const { a, b, same } of pairs.values()) {

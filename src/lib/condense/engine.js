@@ -277,6 +277,7 @@ export class Cloud {
     this.paneHover = -1;        // the case (its index) whose pane is under the mouse
     this.paneA = new Float32Array(0);
     this.entCase = [];          // entry index → case index
+    this.paneSlot = []; this.paneCount = 0;
     this.flagTop = new Map();   // id → the y its flag's stem reaches up to (set by the view)
   }
 
@@ -387,6 +388,11 @@ export class Cloud {
     this.pos = new Map(); this.knotR = new Map(); this.entIndex = new Map(); this.lateIds = [];
     const caseIx = new Map(model.cases.map((c, k) => [c.id, k]));
     this.entCase = model.entries.map((en) => caseIx.get(en.caseId) ?? 0);
+    // Only a case with open entries gets a pane: case index → its place in the stack, or -1.
+    const has = new Set(this.entCase);
+    let slot = 0;
+    this.paneSlot = model.cases.map((c, k) => (has.has(k) ? slot++ : -1));
+    this.paneCount = slot;
     if (this.paneA.length !== model.cases.length) this.paneA = new Float32Array(model.cases.length).fill(1);
     const starts = new Map();
     model.entries.forEach((e, ei) => {
@@ -539,7 +545,7 @@ export class Cloud {
       slice toward the eye, t2 pulls the panes apart. → what layerProj needs. */
   layerGeom(t1, t2) {
     const cases = this.model?.cases || [];
-    const n = Math.max(1, cases.length), side = this.field.side;
+    const n = Math.max(1, this.paneCount || 0), side = this.field.side;
     const S = 1 - (1 - LAYER.scale) * t1;
     const tilt = LAYER.tilt * t1, cosT = Math.cos(tilt), sinT = Math.sin(tilt);
     const yaw = LAYER.yaw * t1;
@@ -549,7 +555,7 @@ export class Cloud {
     const gap = n > 1 ? Math.min(side * LAYER.gapMax, Math.max(side * 0.08, (room - paneH) / (n - 1))) : 0;
     const per = cases.map((c, k) => {
       const turn = yaw + (((90 - c.angle) * Math.PI) / 180) * t1;
-      return { cs: Math.cos(turn), sn: Math.sin(turn), dy: (k - (n - 1) / 2) * gap * t2 };
+      return { cs: Math.cos(turn), sn: Math.sin(turn), dy: (Math.max(0, this.paneSlot[k]) - (n - 1) / 2) * gap * t2 };
     });
     return { S, cosT, sinT, D: side * LAYER.persp, yawC: Math.cos(yaw), yawS: Math.sin(yaw), per };
   }
@@ -568,7 +574,7 @@ export class Cloud {
     const panes = this.model.cases.map((c, k) => ({
       k, id: c.id, name: c.name, color: c.color,
       quad: [[-h, -h], [h, -h], [h, h], [-h, h]].map(([u, v]) => this.layerProj(G, u, v, G.yawC, G.yawS, G.per[k].dy)),
-    }));
+    })).filter((pn) => this.paneSlot[pn.k] >= 0);   // only cases with open entries
     const spots = new Map();
     this.model.entries.forEach((en, ei) => {
       const at = this.pos.get(en.id); if (!at) return;
@@ -914,6 +920,7 @@ export class Cloud {
     const L = Math.min(28, h / 3);   // a corner's arms, in the pane's own units
     ctx.lineWidth = 1;
     this.model.cases.forEach((c, k) => {
+      if (this.paneSlot[k] < 0) return;   // no open entries, no pane
       const dy = G.per[k].dy;
       const P = (u, v) => this.layerProj(G, u, v, G.yawC, G.yawS, dy);
       const on = this.paneHover === k ? 1 : 0, a = lp * this.paneA[k];

@@ -108,30 +108,27 @@ export function homesNear(n, at, use, r) {
   };
 }
 
-/* A line of points, the one shape the cloud's lines share: the links inside
-   an entry and the links between entries of a case. */
+/* A line of points: the links between entries of a case. */
 const LINE = { per: 0.8, a: 0.44 };   // points per px along it; how bright
 
-/* A gentle curve from A to B, bowed to one side (the middle pulled off the
-   straight by 0.3 of its length, so it bows out by about 0.15). */
-function curve(A, B, side) {
-  const dx = B[0] - A[0], dy = B[1] - A[1];
-  return { ax: A[0], ay: A[1], bx: B[0], by: B[1], cx: (A[0] + B[0]) / 2 - dy * 0.3 * side, cy: (A[1] + B[1]) / 2 + dx * 0.3 * side, len: Math.hypot(dx, dy) * 1.06 };
+/** A straight line from A to B, in the same shape as a curve (its bend at its middle). */
+function straight(A, B) {
+  return { ax: A[0], ay: A[1], bx: B[0], by: B[1], cx: (A[0] + B[0]) / 2, cy: (A[1] + B[1]) / 2, len: Math.hypot(B[0] - A[0], B[1] - A[1]) };
 }
 const onCurve = (c, u) => { const w = 1 - u; return [w * w * c.ax + 2 * w * u * c.cx + u * u * c.bx, w * w * c.ay + 2 * w * u * c.cy + u * u * c.by]; };
 
 /**
  * An entry as a nucleus: a disk of points round a bright core, the disk
  * filled clockwise from the top by how much of it is done (each subtask
- * done, a slice). An entry with no subtasks is a small solid disk. Seeded by
+ * done, a slice). An entry with no subtasks is a solid disk near as wide. Seeded by
  * the entry, so its points keep their places from one visit to the next and
  * only brighten as subtasks get done.
  */
 const NUCLEUS = { density: 0.26, on: 0.92, off: 0.22, core: 10 };
 function nucleus(r, R, subs = []) {
   const m = subs.length, done = subs.filter((t) => t.completed).length;
-  const rr = m ? R * 0.75 : R * 0.4, f = m ? done / m : 1;
-  const n = Math.max(24, Math.round(Math.PI * rr * rr * (m ? NUCLEUS.density : NUCLEUS.density * 1.3)));
+  const rr = m ? R * 0.75 : R * 0.7, f = m ? done / m : 1;
+  const n = Math.max(24, Math.round(Math.PI * rr * rr * NUCLEUS.density));
   const P = [];
   for (let j = 0; j < n; j++) {
     const t = Math.sqrt(r()) * rr, a = r() * 6.283;
@@ -214,7 +211,7 @@ function caseLinks(entries, knots) {
       const most = d - Math.min(LINK_MIN, d - clear * 2);   // what the two ends may take between them
       if (ta + tb > most) { const f = (most - clear * 2) / (ta + tb - clear * 2); ta = clear + (ta - clear) * f; tb = clear + (tb - clear) * f; }
       const ux = (B.kx - A.kx) / d, uy = (B.ky - A.ky) / d;
-      out.push({ ...curve([A.kx + ux * ta, A.ky + uy * ta], [B.kx - ux * tb, B.ky - uy * tb], 1), a, b });
+      out.push({ ...straight([A.kx + ux * ta, A.ky + uy * ta], [B.kx - ux * tb, B.ky - uy * tb]), a, b });
     }
   }
   return out;

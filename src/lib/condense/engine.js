@@ -111,7 +111,7 @@ export function homesNear(n, at, use, r) {
 /* A line of points: a link between two entries. Links within a case are
    bright; those that join the cases into one web are dimmer. */
 // Every link alike, within a case or across: points per px along it, and how bright.
-const LINE = { per: 0.9, a: 0.75, crossPer: 0.9, crossA: 0.75 };
+const LINE = { per: 1.7, a: 0.8, crossPer: 1.7, crossA: 0.8 };
 
 /* Layers: the field tipped back and pulled apart into a pane per case, each
    turned so its own slice of the field faces the eye. tilt and yaw in
@@ -383,11 +383,11 @@ export class Cloud {
     });
     const links = webLinks(model.entries, knots);
     const linkLen = links.reduce((t, c) => t + c.len * (c.same ? LINE.per : LINE.crossPer), 0);
-    const linkK = Math.min(1, 5000 / (linkLen || 1));   // a guard: a few thousand points at most
+    const linkK = Math.min(1, 14000 / (linkLen || 1));   // a guard: some thousands of points at most
     const linkN = links.map((c) => Math.max(4, Math.round(c.len * (c.same ? LINE.per : LINE.crossPer) * linkK)));
     const linkTotal = linkN.reduce((t, n) => t + n, 0);
     const total = knots.reduce((t, k) => t + k.nodes + k.lines + 1, 0) + linkTotal + 8;
-    const g = group(total, ['kind', 'ent', 'la', 'lb']);
+    const g = group(total, ['kind', 'ent', 'la', 'lb', 'lu']);
     let i = 0;
     const put = (x, y, a, sz, k, kind, ent) => {
       g.hx[i] = x; g.hy[i] = y; g.a[i] = a; g.sz[i] = sz; g.k[i] = k; g.d[i] = dampFor(k); g.kind[i] = kind; g.ent[i] = ent; g.ph[i] = r() * 6.283;
@@ -429,10 +429,12 @@ export class Cloud {
     links.forEach((c, li) => {
       const lr = rng((c.a * 7919 + c.b * 104729) ^ 0x2545f491);
       const dim = model.entries[c.a].due == null && model.entries[c.b].due == null ? 0.6 : 1;
+      // Evenly along it, on it exactly, all on one spring: a solid line.
       for (let j = 0; j < linkN[li]; j++) {
-        const [px, py] = onCurve(c, lr());
-        put(px + gauss(lr) * 0.3, py + gauss(lr) * 0.3, (c.same ? LINE.a : LINE.crossA) * (0.8 + 0.2 * lr()) * dim, 0.9 + lr() * 0.3, 0.025 + lr() * 0.02, 5, -1);
-        g.la[i - 1] = c.a + 1; g.lb[i - 1] = c.b + 1;
+        const u = (j + 0.5) / linkN[li];
+        const [px, py] = onCurve(c, u);
+        put(px, py, (c.same ? LINE.a : LINE.crossA) * (0.92 + 0.08 * lr()) * dim, 1.1, 0.035, 5, -1);
+        g.la[i - 1] = c.a + 1; g.lb[i - 1] = c.b + 1; g.lu[i - 1] = u;
       }
     });
     const linkSpan = [linkStart, i - linkStart];
@@ -807,7 +809,13 @@ export class Cloud {
       const drift = kind === 1 ? 2.2 : kind === 0 ? 2.6 : 0.9;
       // An entry's points sway together, so its dot keeps its shape.
       const ph = kind === 3 ? g.ent[i] * 1.7 : g.ph[i];
-      let tx = g.hx[i] + Math.sin(T * 0.5 + ph) * drift * amp, ty = g.hy[i] + Math.cos(T * 0.42 + ph * 1.3) * drift * amp;
+      let tx, ty;
+      if (kind === 5) {
+        // A line sways between its two ends' sways, so it stays straight and on them.
+        const pa = (g.la[i] - 1) * 1.7, pb = (g.lb[i] - 1) * 1.7, u = g.lu[i];
+        tx = g.hx[i] + ((1 - u) * Math.sin(T * 0.5 + pa) + u * Math.sin(T * 0.5 + pb)) * drift * amp;
+        ty = g.hy[i] + ((1 - u) * Math.cos(T * 0.42 + pa * 1.3) + u * Math.cos(T * 0.42 + pb * 1.3)) * drift * amp;
+      } else { tx = g.hx[i] + Math.sin(T * 0.5 + ph) * drift * amp; ty = g.hy[i] + Math.cos(T * 0.42 + ph * 1.3) * drift * amp; }
       if (drag && g.ent[i] === dragEi) { tx += drag.dx; ty += drag.dy; }
       const hot = hv && g.ent[i] === hiEi;
       if (hot) ty -= 4 * hv;

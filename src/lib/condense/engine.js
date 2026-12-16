@@ -108,8 +108,9 @@ export function homesNear(n, at, use, r) {
   };
 }
 
-/* A line of points: the links between entries of a case. */
-const LINE = { per: 0.8, a: 0.44 };   // points per px along it; how bright
+/* A line of points: a link between two entries. Links within a case are
+   bright; those that join the cases into one web are faint and sparser. */
+const LINE = { per: 0.8, a: 0.62, crossPer: 0.55, crossA: 0.14 };   // points per px along it; how bright
 
 /** A straight line from A to B, in the same shape as a curve (its bend at its middle). */
 function straight(A, B) {
@@ -118,33 +119,15 @@ function straight(A, B) {
 const onCurve = (c, u) => { const w = 1 - u; return [w * w * c.ax + 2 * w * u * c.cx + u * u * c.bx, w * w * c.ay + 2 * w * u * c.cy + u * u * c.by]; };
 
 /**
- * An entry as a ruler arc: a short piece of its own time ring, drawn in
- * points, with a tick per subtask standing in toward now, the way the
- * border's rulers stand off the frame. A done subtask's tick is long and
- * bright, an open one short and faint; an entry with no subtasks has one
- * long tick at its middle. The arc curves round now, so an entry near the
- * middle (where its ring is tiny) is given a gentler curve. Points are
- * [dx, dy, alpha] from the entry's centre.
+ * An entry as a dot: a small solid circle of points, a pixel apart, its rim a
+ * little softer, the size of a node in a note graph (a radius of 3.6 to 5.5px,
+ * by how big the entry is). Points are [dx, dy, alpha] from its centre.
  */
-const RULER = { arc: 0.55, on: 0.92, off: 0.3, step: 1.2, gap: 2.6 };
-function rulerArc(kx, ky, ox, oy, R, subs = []) {
-  const m = subs.length, k = m || 1;
-  let ux = kx - ox, uy = ky - oy;
-  const d = Math.hypot(ux, uy);
-  if (d < 0.5) { ux = 0; uy = -1; } else { ux /= d; uy /= d; }
-  const rr = Math.max(d, R * 5);                        // the curve's radius
-  const cx = -ux * rr, cy = -uy * rr;                    // its centre, from the entry
-  const ang = Math.atan2(uy, ux);
-  const len = Math.max(R * 2.4, k * RULER.gap), span = len / rr;
-  const at = (a, r) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
-  const P = [];
-  const n = Math.max(4, Math.round(len / RULER.step));
-  for (let i = 0; i <= n; i++) P.push([...at(ang - span / 2 + (span * i) / n, rr), RULER.arc]);
-  for (let i = 0; i < k; i++) {
-    const a = k === 1 ? ang : ang - span / 2 + (span * (i + 0.5)) / k;
-    const on = !m || !!subs[i].completed, L = on ? Math.max(4, R * 0.9) : Math.max(2.5, R * 0.45);
-    const t = Math.max(2, Math.round(L / 1.1));
-    for (let j = 1; j <= t; j++) P.push([...at(a, rr - (L * j) / t), on ? RULER.on : RULER.off]);
+function dotOf(r) {
+  const P = [], n = Math.ceil(r);
+  for (let y = -n; y <= n; y++) for (let x = -n; x <= n; x++) {
+    const q = Math.hypot(x, y);
+    if (q <= r) P.push([x, y, q > r - 0.9 ? 0.6 : 0.95]);
   }
   return P;
 }
@@ -199,30 +182,37 @@ function spread(knots, entries, cases, cx, cy, RC) {
   for (let i = 0; i < n; i++) knots[i].R *= shrink[i];
 }
 
-/* Entries of one case, joined nearest first (a tree) by curves that start
-   just outside each one. Two that nearly touch have no room between them, so
-   there the curve runs in toward their middles until it is long enough to see. */
-const LINK_IN = 6, LINK_MIN = 26;   // px kept clear of a middle (less if they are very close); how long a link is at least, given the room
-function caseLinks(entries, knots) {
+/* The web: entries of one case joined nearest first (a tree, bright), and
+   every entry joined to its nearest few of any case (faint), so no entry
+   stands alone. Each link starts just outside the dots it joins. */
+const WEB_NEAR = 3;
+function webLinks(entries, knots) {
+  const caseOf = (i) => entries[i].caseId ?? entries[i].caseName;
+  const dist = (a, b) => Math.hypot(knots[a].kx - knots[b].kx, knots[a].ky - knots[b].ky);
+  const pairs = new Map();
+  const add = (a, b, same) => { const k = a < b ? a + ',' + b : b + ',' + a; const had = pairs.get(k); if (!had || (same && !had.same)) pairs.set(k, { a: Math.min(a, b), b: Math.max(a, b), same }); };
   const by = new Map();
-  entries.forEach((e, i) => { const k = e.caseId ?? e.caseName; if (!by.has(k)) by.set(k, []); by.get(k).push(i); });
-  const out = [];
+  entries.forEach((e, i) => { const k = caseOf(i); if (!by.has(k)) by.set(k, []); by.get(k).push(i); });
   for (const ids of by.values()) {
     const inT = [ids[0]], rest = new Set(ids.slice(1));
     while (rest.size) {
       let best = null;
-      for (const a of inT) for (const b of rest) { const d = Math.hypot(knots[a].kx - knots[b].kx, knots[a].ky - knots[b].ky); if (!best || d < best[2]) best = [a, b, d]; }
-      const [a, b, d] = best;
-      rest.delete(b); inT.push(b);
-      const A = knots[a], B = knots[b];
-      if (d < 3) continue;   // one on top of the other
-      const clear = Math.min(LINK_IN, d * 0.2);
-      let ta = A.R + 3, tb = B.R + 3;
-      const most = d - Math.min(LINK_MIN, d - clear * 2);   // what the two ends may take between them
-      if (ta + tb > most) { const f = (most - clear * 2) / (ta + tb - clear * 2); ta = clear + (ta - clear) * f; tb = clear + (tb - clear) * f; }
-      const ux = (B.kx - A.kx) / d, uy = (B.ky - A.ky) / d;
-      out.push({ ...straight([A.kx + ux * ta, A.ky + uy * ta], [B.kx - ux * tb, B.ky - uy * tb]), a, b });
+      for (const a of inT) for (const b of rest) { const d = dist(a, b); if (!best || d < best[2]) best = [a, b, d]; }
+      rest.delete(best[1]); inT.push(best[1]);
+      add(best[0], best[1], true);
     }
+  }
+  for (let i = 0; i < entries.length; i++) {
+    const near = entries.map((_, j) => j).filter((j) => j !== i).sort((p, q) => dist(i, p) - dist(i, q)).slice(0, WEB_NEAR);
+    for (const j of near) add(i, j, caseOf(i) === caseOf(j));
+  }
+  const out = [];
+  for (const { a, b, same } of pairs.values()) {
+    const A = knots[a], B = knots[b], d = dist(a, b);
+    const ta = A.dot + 2, tb = B.dot + 2;
+    if (d < ta + tb + 3) continue;   // touching: nothing to draw between them
+    const ux = (B.kx - A.kx) / d, uy = (B.ky - A.ky) / d;
+    out.push({ ...straight([A.kx + ux * ta, A.ky + uy * ta], [B.kx - ux * tb, B.ky - uy * tb]), a, b, same });
   }
   return out;
 }
@@ -334,7 +324,7 @@ export class Cloud {
     const cases = model.cases;
 
     // Nothing but the entries and the lines between them: no dust.
-    // Each entry is a ruler arc (above), a little wider the bigger it
+    // Each entry is a dot (above), a little wider the bigger it
     // is, set apart from any it would land on (spread()).
     const knots = model.entries.map((e) => {
       const [kx, ky] = this.polar(e.angle, e.rn);
@@ -344,14 +334,15 @@ export class Cloud {
     model.entries.forEach((e, ei) => {
       const k = knots[ei];
       k.kr = rng(hash(e.id));
-      k.disk = rulerArc(k.kx, k.ky, this.cx, this.cy, k.R, e.subs);
+      k.dot = Math.max(3.6, Math.min(5.5, k.R * 0.45));
+      k.disk = dotOf(k.dot);
       k.nodes = k.disk.length;
       k.lines = 0;
     });
-    const links = caseLinks(model.entries, knots);
-    const linkLen = links.reduce((t, c) => t + c.len, 0);
-    const linkPer = Math.min(LINE.per, 3000 / (linkLen || 1));   // a guard: a few thousand points at most
-    const linkN = links.map((c) => Math.max(5, Math.round(c.len * linkPer)));
+    const links = webLinks(model.entries, knots);
+    const linkLen = links.reduce((t, c) => t + c.len * (c.same ? LINE.per : LINE.crossPer), 0);
+    const linkK = Math.min(1, 5000 / (linkLen || 1));   // a guard: a few thousand points at most
+    const linkN = links.map((c) => Math.max(4, Math.round(c.len * (c.same ? LINE.per : LINE.crossPer) * linkK)));
     const linkTotal = linkN.reduce((t, n) => t + n, 0);
     const total = knots.reduce((t, k) => t + k.nodes + k.lines + 1, 0) + linkTotal + 8;
     const g = group(total, ['kind', 'ent', 'la', 'lb']);
@@ -377,20 +368,20 @@ export class Cloud {
       this.knotR.set(e.id, R);
       starts.set(e.id, [i, nodes + lines]);
       const dim = e.due == null ? 0.6 : 1;
-      // Its arc and ticks.
+      // Its dot.
       for (const [dx, dy, al] of disk) {
         put(kx + dx, ky + dy, al * (0.9 + 0.1 * kr()) * dim, 1.15, 0.025 + kr() * 0.02, 3, ei);
       }
       put(kx, ky, 0, 1, 0.05, 4, ei);   // its centre, kept as a point (unseen) for the morph's count
     });
-    // The lines between entries of a case: the same lines, belonging to both.
+    // The links: the same lines, belonging to both ends.
     const linkStart = i;
     links.forEach((c, li) => {
       const lr = rng((c.a * 7919 + c.b * 104729) ^ 0x2545f491);
       const dim = model.entries[c.a].due == null && model.entries[c.b].due == null ? 0.6 : 1;
       for (let j = 0; j < linkN[li]; j++) {
         const [px, py] = onCurve(c, lr());
-        put(px + gauss(lr) * 0.3, py + gauss(lr) * 0.3, LINE.a * (0.8 + 0.2 * lr()) * dim, 0.9 + lr() * 0.3, 0.025 + lr() * 0.02, 5, -1);
+        put(px + gauss(lr) * 0.3, py + gauss(lr) * 0.3, (c.same ? LINE.a : LINE.crossA) * (0.8 + 0.2 * lr()) * dim, 0.9 + lr() * 0.3, 0.025 + lr() * 0.02, 5, -1);
         g.la[i - 1] = c.a + 1; g.lb[i - 1] = c.b + 1;
       }
     });
@@ -694,7 +685,7 @@ export class Cloud {
     for (let i = 0; i < g.n; i++) {
       const kind = g.kind[i];
       const drift = kind === 1 ? 2.2 : kind === 0 ? 2.6 : 0.9;
-      // An entry's points sway together, so its arc keeps its shape.
+      // An entry's points sway together, so its dot keeps its shape.
       const ph = kind === 3 ? g.ent[i] * 1.7 : g.ph[i];
       let tx = g.hx[i] + Math.sin(T * 0.5 + ph) * drift * amp, ty = g.hy[i] + Math.cos(T * 0.42 + ph * 1.3) * drift * amp;
       if (drag && g.ent[i] === dragEi) { tx += drag.dx; ty += drag.dy; }

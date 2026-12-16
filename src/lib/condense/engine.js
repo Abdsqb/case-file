@@ -118,26 +118,33 @@ function straight(A, B) {
 const onCurve = (c, u) => { const w = 1 - u; return [w * w * c.ax + 2 * w * u * c.cx + u * u * c.bx, w * w * c.ay + 2 * w * u * c.cy + u * u * c.by]; };
 
 /**
- * An entry as a grid: a small block of points per subtask, laid out in a
- * square, bright when the subtask is done and faint until then. An entry with
- * no subtasks is one solid block. Every point sits on a fine lattice, so the
- * blocks read crisp even at a few pixels across, and nothing moves when a
- * subtask is done: its block only brightens.
+ * An entry as a ruler arc: a short piece of its own time ring, drawn in
+ * points, with a tick per subtask standing in toward now, the way the
+ * border's rulers stand off the frame. A done subtask's tick is long and
+ * bright, an open one short and faint; an entry with no subtasks has one
+ * long tick at its middle. The arc curves round now, so an entry near the
+ * middle (where its ring is tiny) is given a gentler curve. Points are
+ * [dx, dy, alpha] from the entry's centre.
  */
-const GRID = { on: 0.92, off: 0.2, step: 1.6, gap: 1.6 };
-function gridOf(R, subs = []) {
+const RULER = { arc: 0.55, on: 0.92, off: 0.3, step: 1.2, gap: 2.6 };
+function rulerArc(kx, ky, ox, oy, R, subs = []) {
   const m = subs.length, k = m || 1;
-  const c = Math.ceil(Math.sqrt(k));
-  // A block's side: the grid spans about the knot's width, but a block never
-  // gets so small its points merge or so big it reads as a slab.
-  const cell = m ? Math.max(4, Math.min(8, (R * 2.1) / c)) : Math.max(6, R * 1.5);
-  const per = Math.max(2, Math.round((cell - GRID.gap) / GRID.step) + 1);
-  const span = (per - 1) * GRID.step, w = c * cell - GRID.gap, rows = Math.ceil(k / c), h = rows * cell - GRID.gap;
+  let ux = kx - ox, uy = ky - oy;
+  const d = Math.hypot(ux, uy);
+  if (d < 0.5) { ux = 0; uy = -1; } else { ux /= d; uy /= d; }
+  const rr = Math.max(d, R * 5);                        // the curve's radius
+  const cx = -ux * rr, cy = -uy * rr;                    // its centre, from the entry
+  const ang = Math.atan2(uy, ux);
+  const len = Math.max(R * 2.4, k * RULER.gap), span = len / rr;
+  const at = (a, r) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
   const P = [];
+  const n = Math.max(4, Math.round(len / RULER.step));
+  for (let i = 0; i <= n; i++) P.push([...at(ang - span / 2 + (span * i) / n, rr), RULER.arc]);
   for (let i = 0; i < k; i++) {
-    const on = !m || !!subs[i].completed;
-    const x0 = -w / 2 + (i % c) * cell + (cell - GRID.gap - span) / 2, y0 = -h / 2 + Math.floor(i / c) * cell + (cell - GRID.gap - span) / 2;
-    for (let a = 0; a < per; a++) for (let b = 0; b < per; b++) P.push([x0 + a * GRID.step, y0 + b * GRID.step, on]);
+    const a = k === 1 ? ang : ang - span / 2 + (span * (i + 0.5)) / k;
+    const on = !m || !!subs[i].completed, L = on ? Math.max(4, R * 0.9) : Math.max(2.5, R * 0.45);
+    const t = Math.max(2, Math.round(L / 1.1));
+    for (let j = 1; j <= t; j++) P.push([...at(a, rr - (L * j) / t), on ? RULER.on : RULER.off]);
   }
   return P;
 }
@@ -327,7 +334,7 @@ export class Cloud {
     const cases = model.cases;
 
     // Nothing but the entries and the lines between them: no dust.
-    // Each entry is a grid (above), a little wider the bigger it
+    // Each entry is a ruler arc (above), a little wider the bigger it
     // is, set apart from any it would land on (spread()).
     const knots = model.entries.map((e) => {
       const [kx, ky] = this.polar(e.angle, e.rn);
@@ -337,7 +344,7 @@ export class Cloud {
     model.entries.forEach((e, ei) => {
       const k = knots[ei];
       k.kr = rng(hash(e.id));
-      k.disk = gridOf(k.R, e.subs);
+      k.disk = rulerArc(k.kx, k.ky, this.cx, this.cy, k.R, e.subs);
       k.nodes = k.disk.length;
       k.lines = 0;
     });
@@ -370,9 +377,9 @@ export class Cloud {
       this.knotR.set(e.id, R);
       starts.set(e.id, [i, nodes + lines]);
       const dim = e.due == null ? 0.6 : 1;
-      // Its blocks: done ones bright, the rest faint.
-      for (const [dx, dy, on] of disk) {
-        put(kx + dx, ky + dy, (on ? GRID.on : GRID.off) * (0.9 + 0.1 * kr()) * dim, 1.15, 0.025 + kr() * 0.02, 3, ei);
+      // Its arc and ticks.
+      for (const [dx, dy, al] of disk) {
+        put(kx + dx, ky + dy, al * (0.9 + 0.1 * kr()) * dim, 1.15, 0.025 + kr() * 0.02, 3, ei);
       }
       put(kx, ky, 0, 1, 0.05, 4, ei);   // its centre, kept as a point (unseen) for the morph's count
     });
@@ -687,7 +694,7 @@ export class Cloud {
     for (let i = 0; i < g.n; i++) {
       const kind = g.kind[i];
       const drift = kind === 1 ? 2.2 : kind === 0 ? 2.6 : 0.9;
-      // An entry's points sway together, so its grid stays a grid.
+      // An entry's points sway together, so its arc keeps its shape.
       const ph = kind === 3 ? g.ent[i] * 1.7 : g.ph[i];
       let tx = g.hx[i] + Math.sin(T * 0.5 + ph) * drift * amp, ty = g.hy[i] + Math.cos(T * 0.42 + ph * 1.3) * drift * amp;
       if (drag && g.ent[i] === dragEi) { tx += drag.dx; ty += drag.dy; }

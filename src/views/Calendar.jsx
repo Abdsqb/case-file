@@ -26,7 +26,7 @@ import { addDays, fmtTime, minutesOf, parseCalendar, sameDay, startOfDay, weekSt
 import { caseColor } from '../ui/nav.js';
 import { Lattice } from '../lib/condense/lattice.js';
 import { give } from '../lib/condense/handoff.js';
-import ScreenRuler, { Wordmark, buzz, menuRuler, screenAt, screenRuler, screensFor, useAltViews } from '../ui/ScreenRuler.jsx';
+import ScreenRuler, { Wordmark, buzz, menuRuler, screensFor, useMenuKeys } from '../ui/ScreenRuler.jsx';
 import sampleIcs from '../data/class-calendar.ics?raw';
 import { usePresence } from '../ui/Points.jsx';
 
@@ -565,11 +565,11 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
   const [drag, setDrag] = useState(null);   // { it, x, y, over }
   const [swipe, setSwipe] = useState(0);
   const [views, setViews] = useState(null);
-  useAltViews({ views, setViews, list: SCREENS, onGo });
+  useMenuKeys({ views, setViews, list: SCREENS, onGo });
   const justDragged = useRef(0);
 
   const onPointerDown = (ev) => {
-    if (views?.menu) { if (!ev.target.closest('.cd-views')) setViews(null); return; }
+    if (views?.menu) { if (!ev.target.closest('.cd-views, .cd-brand')) setViews(null); return; }
     if (G.current || ev.button > 0) return;
     if (ev.target.closest('input, textarea, a, .cd-ui')) return;
     const chip = ev.target.closest('[data-chip]');
@@ -587,11 +587,6 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
         const it = S.current.items.find((x) => String(x.id) === g.chip);
         if (!it) { g.axis = 'none'; return; }
         g.axis = 'drag'; g.it = it;
-      } else if (dy > 0 && dy > Math.abs(dx) * 1.2) {
-        g.axis = 'views';
-        g.vr = screenRuler(g.x0, g.y0, size.w, size.h, SCREENS.length);
-        setViews(g.vr);
-        buzz(4);
       } else if (inFrame && Math.abs(dx) > Math.abs(dy)) {
         g.axis = 'swipe';
       } else { g.axis = 'none'; return; }
@@ -604,9 +599,6 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
         if (over) buzz(3);
         return { it: g.it, x: g.x, y: g.y, over };
       });
-    } else if (g.axis === 'views') {
-      const pick = screenAt(g.vr, g.y, SCREENS.length);
-      setViews((v) => { if (v && v.pick !== pick && pick >= 0) buzz(4); return v ? { ...v, pick } : v; });
     } else if (g.axis === 'swipe') {
       setSwipe(dx);
       if (lat.current) lat.current.shiftX = dx * 0.35;
@@ -622,12 +614,6 @@ export default function Calendar({ now, projects, onMutate, onGo, onOpenCase }) 
       const over = cancelled ? null : S.current.dayAt(g.x, g.y);
       setDrag(null);
       if (over && !sameDay(over, g.it.due)) { moveTo(g.it, over); setSel(startOfDay(over).getTime()); }
-      return;
-    }
-    if (g.axis === 'views') {
-      const pick = cancelled ? -1 : screenAt(g.vr, g.y, SCREENS.length);
-      setViews(null);
-      if (pick >= 0) onGo?.(SCREENS[pick].id);
       return;
     }
     if (g.axis === 'swipe') {

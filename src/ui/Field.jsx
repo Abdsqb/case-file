@@ -16,10 +16,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Lattice } from '../lib/condense/lattice.js';
 import { give } from '../lib/condense/handoff.js';
-import ScreenRuler, { Wordmark, buzz, menuRuler, screenAt, screenRuler, screensFor, useAltViews } from './ScreenRuler.jsx';
+import ScreenRuler, { Wordmark, menuRuler, screensFor, useMenuKeys } from './ScreenRuler.jsx';
 import '../points.css';
 
-const MOVE_PX = 10;
 
 /* The frame sits where the cloud's does, with the same columns either side; a
    portrait screen puts the left column under it. */
@@ -74,51 +73,12 @@ export function useField({ screen, onGo }) {
   }, []);
   useLayoutEffect(() => { lat.current?.resize(size.w, size.h); }, [size.w, size.h]);
 
-  /* ---- the way out: pull down on empty space ---- */
+  /* ---- the way out: the menu of screens, from the wordmark ---- */
   const list = screensFor(screen);
   const [views, setViews] = useState(null);
-  const G = useRef(null);
-  const onPointerDown = (ev) => {
-    if (views?.menu) { if (!ev.target.closest('.cd-views')) setViews(null); return; }
-    if (G.current || ev.button > 0) return;
-    // Only from empty space: the ground itself, or anything marked as ground.
-    if (!(ev.target === ev.currentTarget || ev.target === canvasRef.current || ev.target.closest('[data-ground]'))) return;
-    if (ev.target.closest('button, input, textarea, select, a, .cd-ui:not([data-ground])')) return;
-    G.current = { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, axis: null, el: ev.currentTarget };
-  };
-  const onPointerMove = (ev) => {
-    const g = G.current;
-    if (!g || g.id !== ev.pointerId) return;
-    const dx = ev.clientX - g.x0, dy = ev.clientY - g.y0;
-    if (!g.axis) {
-      if (Math.hypot(dx, dy) < MOVE_PX) return;
-      if (dy > 0 && dy > Math.abs(dx) * 1.2) {
-        g.axis = 'views';
-        g.vr = screenRuler(g.x0, g.y0, size.w, size.h, list.length);
-        setViews(g.vr);
-        buzz(4);
-        try { g.el.setPointerCapture(ev.pointerId); } catch { /* gone */ }
-      } else { G.current = null; return; }
-    }
-    const pick = screenAt(g.vr, ev.clientY, list.length);
-    setViews((v) => { if (v && v.pick !== pick && pick >= 0) buzz(4); return v ? { ...v, pick } : v; });
-  };
-  const end = (ev, cancelled = false) => {
-    const g = G.current;
-    if (!g || g.id !== ev.pointerId) return;
-    G.current = null;
-    if (g.axis !== 'views') return;
-    const pick = cancelled ? -1 : screenAt(g.vr, ev.clientY, list.length);
-    setViews(null);
-    if (pick >= 0) onGo?.(list[pick].id);
-  };
-  useAltViews({ views, setViews, list, onGo });
-  useEffect(() => {
-    if (!views) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') setViews(null); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [views]);
+  // A press anywhere off the open menu closes it.
+  const onPointerDown = (ev) => { if (views?.menu && !ev.target.closest('.cd-views, .cd-brand')) setViews(null); };
+  useMenuKeys({ views, setViews, list, onGo });
 
   const chrome = (
     <>
@@ -131,7 +91,7 @@ export function useField({ screen, onGo }) {
   return {
     size, L, F: L.frame, lat, arriving, views,
     cls: `fs${L.portrait ? ' is-portrait' : ''}${views ? ' is-views' : ''}${arriving ? ' is-arriving' : ''}`,
-    rootProps: { onPointerDown, onPointerMove, onPointerUp: (e) => end(e), onPointerCancel: (e) => end(e, true) },
+    rootProps: { onPointerDown },
     chrome,
   };
 }

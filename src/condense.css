@@ -410,3 +410,9 @@ html[data-ink-win] :is(.notes, .card.todo) * { border-image: linear-gradient(tra
 .cd-flag.is-left { border-left: 0; border-right: 1px solid var(--ink-3); padding: 1px 5px 1px 6px; }
 .cd-flag .cd-l { font-size: 8px; line-height: 10px; letter-spacing: 2.2px; color: var(--ink-2); }
 .cd-flag:hover .cd-l:first-child { color: var(--ink); }
+
+/* The menu of screens open (html[data-menu], set by ScreenRuler): everything
+   but the menu and the wordmark steps far back. Opacity, which the ink layer
+   follows, so the words drawn in points dim too. */
+html[data-menu] .cd > :not(.cd-views):not(.cd-brand),
+html[data-menu] :is(.notes, .card.todo) { opacity: 0.08 !important; transition: opacity 0.2s ease; }

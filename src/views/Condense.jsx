@@ -32,7 +32,7 @@ import { dailySeries, dayDiff, flattenEntries, globalStats } from '../lib/metric
 import useTypewriter from '../ui/useTypewriter.js';
 import { usingMouse } from '../lib/pointer.js';
 import { usePresence } from '../ui/Points.jsx';
-import ScreenRuler, { Wordmark, menuRuler, screenAt, screenRuler, screensFor, useAltViews } from '../ui/ScreenRuler.jsx';
+import ScreenRuler, { Wordmark, menuRuler, screensFor, useMenuKeys } from '../ui/ScreenRuler.jsx';
 
 /** How wide one letter of a tracker name runs at most (8px type, 2.2px tracking: 5.7-6.8 measured). */
 const TAG_CH = 7.4;
@@ -152,8 +152,8 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const open = model.entries.find((e) => e.id === openId) || null;
   const [layout, setLayout] = useState(null);       // the opened entry's steps, placed
   const [slot, setSlot] = useState(-1);
-  const [views, setViews] = useState(null);         // the pull-down ruler of screens: { x, top, y0, pick, menu }
-  useAltViews({ views, setViews, list: VIEWS, onGo });
+  const [views, setViews] = useState(null);         // the menu of screens, opened from the wordmark: { x, top, y0, pick, menu }
+  useMenuKeys({ views, setViews, list: VIEWS, onGo });
   const [lensItems, setLensItems] = useState([]);
   const [hotId, setHotId] = useState(null);         // the knot under the mouse
   const [text, setText] = useState('');
@@ -344,8 +344,6 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     return { x, top, gap, rows: S.current.slots.map((s, k) => top + k * gap) };
   };
 
-  const viewsRuler = (x0, y0) => screenRuler(x0, y0, S.current.size.w, S.current.size.h, VIEWS.length);
-  const viewAt = (vr, y) => screenAt(vr, y, VIEWS.length);
 
   const lensUpdate = (x, y) => {
     const cloud = engine.current;
@@ -365,7 +363,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
 
   const onPointerDown = (ev) => {
     if (ev.button > 0 || G.current) return;
-    if (S.current.views?.menu) { if (!ev.target.closest('.cd-views')) setViews(null); return; }
+    if (S.current.views?.menu) { if (!ev.target.closest('.cd-views, .cd-brand')) setViews(null); return; }
     if (ev.target.closest('input, textarea, button, a, .cd-ui')) return;
     if (S.current.layers) return;   // the panes are only looked at
     const x = ev.clientX, y = ev.clientY;
@@ -440,21 +438,8 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     if (!g.axis) {
       if (Math.hypot(dx, dy) < MOVE_PX) return;
       clearTimeout(g.hold);
-      // Pulling down on empty space brings out the ruler of screens.
-      if (!g.knot && S.current.mode === 'field' && dy > 0 && dy > Math.abs(dx) * 1.2) {
-        g.axis = 'views';
-        g.vr = viewsRuler(g.x0, g.y0);
-        engine.current.cloudDimT = 0.4;
-        setMode('views');
-        setViews({ ...g.vr, pick: -1 });
-        buzz(4);
-      } else if (!g.knot || S.current.mode !== 'field') { g.axis = 'none'; return; }
+      if (!g.knot || S.current.mode !== 'field') { g.axis = 'none'; return; }
       else { g.axis = 'drag'; setMode('drag'); }
-    }
-    if (g.axis === 'views') {
-      const pick = viewAt(g.vr, g.y);
-      if (pick !== S.current.views?.pick) { setViews({ ...g.vr, pick }); if (pick >= 0) buzz(4); }
-      return;
     }
     if (g.axis !== 'drag') return;
     const cloud = engine.current;
@@ -478,13 +463,6 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       setMode('field');
       const pick = cancelled ? null : cloud.near(g.x, g.y, 64)[0];
       if (pick) openEntry(pick.e);
-      return;
-    }
-    if (g.axis === 'views') {
-      const pick = cancelled ? -1 : viewAt(g.vr, g.y);
-      cloud.cloudDimT = 1;
-      setViews(null); setMode('field');
-      if (pick >= 0) onGo?.(VIEWS[pick].id);
       return;
     }
     if (g.axis === 'drag') {

@@ -278,13 +278,16 @@ export class Cloud {
     // screen the words go in the columns either side; on a tall one, under it.
     let side;
     if (this.portrait) {
-      side = Math.max(240, Math.min(w - 80, h - 330));
+      side = Math.max(240, Math.min(w - 80, h - 330) * 0.9);
       this.field = { cx: w / 2, cy: Math.min(h / 2, 70 + side / 2 + Math.max(0, (h - 330 - side) / 2)), side };
       this.panelTop = this.field.cy + side / 2 + 24;
+      this.room = side;
     } else {
-      side = Math.max(240, Math.min(h - 120, w - 2 * 270));
+      const room = Math.max(240, Math.min(h - 120, w - 2 * 270));
+      side = Math.max(240, room * 0.88);   // a little inside the room it has; the columns keep theirs
       this.field = { cx: w / 2, cy: h / 2, side };
-      this.panelW = Math.max(200, Math.min(280, (w - side) / 2 - 72));
+      this.panelW = Math.max(200, Math.min(280, (w - room) / 2 - 72));
+      this.room = room;
     }
     this.dframe = this.field;        // an opened entry stays in the same square
     this.cx = this.field.cx; this.cy = this.field.cy;
@@ -781,7 +784,7 @@ export class Cloud {
       this.arriveT = t;
       if (t >= 1) this.arriveFrom = null;
     } else this.arriveT = 1;
-    ruledRect(ctx, x0, y0, x1, y1, 1, false);   // rulers only: no box line, no crosshairs
+    ruledRect(ctx, x0, y0, x1, y1, 1, { boxA: 0.24, cross: false });   // a square and its rulers, no crosshairs
     // Time rings and the now cross, in the field only.
     const ringA = (1 - e) * (this.rings ? 1 : 0) * (1 - HOVER_DIM * this.hover);
     if (ringA > 0.02) {
@@ -888,15 +891,13 @@ export class Cloud {
   leaderRight(id) { if (this.labelSide.has(id)) return this.labelSide.get(id); const [x] = this.knotOf(id); return x >= this.cx - 4; }
 }
 
-/** A frame: a hairline box, rulers on all four sides, crosshairs at the corners
-    (or, with full false, the rulers alone). */
-export function ruledRect(ctx, x0, y0, x1, y1, alpha = 1, full = true) {
+/** A frame: a hairline box (as bright as boxA), rulers on all four sides, and
+    crosshairs at the corners unless cross is false. */
+export function ruledRect(ctx, x0, y0, x1, y1, alpha = 1, { boxA = 0.09, cross = true } = {}) {
   const W = x1 - x0, H = y1 - y0;
   ctx.lineWidth = 1;
-  if (full) {
-    ctx.strokeStyle = `rgba(236,236,232,${0.09 * alpha})`;
-    ctx.beginPath(); ctx.rect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(W), Math.round(H)); ctx.stroke();
-  }
+  ctx.strokeStyle = `rgba(236,236,232,${boxA * alpha})`;
+  ctx.beginPath(); ctx.rect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(W), Math.round(H)); ctx.stroke();
   ctx.strokeStyle = `rgba(236,236,232,${0.3 * alpha})`;
   ctx.beginPath();
   const nx = Math.max(8, Math.round(W / 12)), ny = Math.max(8, Math.round(H / 12));
@@ -909,7 +910,7 @@ export function ruledRect(ctx, x0, y0, x1, y1, alpha = 1, full = true) {
     ctx.moveTo(x0, y); ctx.lineTo(x0 - len, y); ctx.moveTo(x1, y); ctx.lineTo(x1 + len, y);
   }
   ctx.stroke();
-  if (!full) return;
+  if (!cross) return;
   ctx.strokeStyle = `rgba(236,236,232,${0.6 * alpha})`;
   ctx.beginPath();
   for (const [cx, cy] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) {

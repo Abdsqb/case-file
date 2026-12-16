@@ -525,6 +525,9 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const cloud = engine.current;
   const ready = !!cloud && size.w > 0 && plotted > 0;
   const field = ready ? fieldFrame() : null;
+  // The columns either side keep the room the frame would have had; the frame sits a little inside it.
+  const edge = ready ? (size.w - (engine.current.room ?? field.side)) / 2 : 0;
+  const colW = Math.min(280, edge - 72);
   const inField = mode === 'field' || mode === 'look' || mode === 'drag';
   const nowMs = Date.now();
   const dateText = new Date(now).toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short' }).toUpperCase();
@@ -608,8 +611,8 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       {/* Either side of the frame: what the field means, and what is in it. */}
       {ready && inField && !cloud.portrait ? (
         <>
-          <Brief projects={projects} now={now} model={model} onPick={openEntry} style={{ left: 32, top: field.y0, width: Math.min(280, field.x0 - 72), maxHeight: field.y1 - field.y0 - 150 }} />
-          <Analytics projects={projects} now={now} model={model} style={{ right: 32, top: field.y0, width: Math.min(240, size.w - field.x1 - 72), maxHeight: field.y1 - field.y0 - 120 }} />
+          <Brief projects={projects} now={now} model={model} onPick={openEntry} style={{ left: 32, top: field.y0, width: Math.min(280, edge - 72), maxHeight: field.y1 - field.y0 - 150 }} />
+          <Analytics projects={projects} now={now} model={model} style={{ right: 32, top: field.y0, width: Math.min(240, edge - 72), maxHeight: field.y1 - field.y0 - 120 }} />
         </>
       ) : null}
       {ready && cloud.portrait && inField ? (
@@ -687,7 +690,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
 
       {/* The line at the foot of the left column. */}
       {inField && ready ? (
-        <form ref={writeRef} className="cd-ui cd-write" onSubmit={submit} style={cloud.portrait ? undefined : { left: 32, bottom: size.h - field.y1, width: Math.min(280, field.x0 - 72) }}>
+        <form ref={writeRef} className="cd-ui cd-write" onSubmit={submit} style={cloud.portrait ? undefined : { left: 32, bottom: size.h - field.y1, width: Math.min(280, edge - 72) }}>
           <div className={`cd-write__read${preview ? ' is-on' : ''}`} aria-live="polite">
             {preview ? (
               <>
@@ -717,7 +720,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       ) : null}
 
       {inField && ready ? (
-        <div className="cd-ui cd-side cd-controls" style={cloud.portrait ? undefined : { right: 32, bottom: size.h - field.y1, width: Math.min(240, size.w - field.x1 - 72) }}>
+        <div className="cd-ui cd-side cd-controls" style={cloud.portrait ? undefined : { right: 32, bottom: size.h - field.y1, width: Math.min(240, edge - 72) }}>
           {toastShown && mode !== 'detail' ? (
             <div className={`cd-toast${toastShown.error ? ' is-error' : ''}${toastLeaving ? ' is-leaving' : ''}`} role="status">
               <span className="cd-l">{toastShown.text}</span>
@@ -774,8 +777,8 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
             index={model.entries.indexOf(open) + 1}
             total={model.entries.length}
             split={!cloud.portrait}
-            leftStyle={cloud.portrait ? { left: 32, right: 32, top: field.y1 + 24, bottom: 24 } : { left: 32, width: Math.min(280, field.x0 - 72), top: field.y0, height: field.side }}
-            rightStyle={cloud.portrait ? undefined : { right: 32, width: Math.min(280, size.w - field.x1 - 72), top: field.y0, height: field.side }}
+            leftStyle={cloud.portrait ? { left: 32, right: 32, top: field.y1 + 24, bottom: 24 } : { left: 32, width: colW, top: field.y0, height: field.side }}
+            rightStyle={cloud.portrait ? undefined : { right: 32, width: colW, top: field.y0, height: field.side }}
             onToggleStep={toggleStep}
             onClose={closeEntry}
             onDone={() => complete(open)}
@@ -789,7 +792,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       ) : null}
 
       {mode === 'detail' && toastShown ? (
-        <div className={`cd-ui cd-toast is-detail${toastShown.error ? ' is-error' : ''}${toastLeaving ? ' is-leaving' : ''}`} role="status" style={cloud.portrait ? undefined : { right: 32, top: 24, width: Math.min(280, size.w - field.x1 - 72) }}>
+        <div className={`cd-ui cd-toast is-detail${toastShown.error ? ' is-error' : ''}${toastLeaving ? ' is-leaving' : ''}`} role="status" style={cloud.portrait ? undefined : { right: 32, top: 24, width: Math.min(280, edge - 72) }}>
           <span className="cd-l">{toastShown.text}</span>
           {toastShown.undo && !toastLeaving ? <button type="button" className="cd-l cd-link" onClick={() => { toastShown.undo(); setToast(null); }}>UNDO</button> : null}
         </div>

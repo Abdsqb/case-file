@@ -784,7 +784,7 @@ export class Cloud {
       this.arriveT = t;
       if (t >= 1) this.arriveFrom = null;
     } else this.arriveT = 1;
-    ruledRect(ctx, x0, y0, x1, y1, 1, { boxA: 0.3, ticks: false, cross: false });   // a plain square line
+    ruledRect(ctx, x0, y0, x1, y1, 1, { boxA: 0.12, ticks: false, cross: false, corners: 0.3 });   // a faint square, its corners stronger
     // Time rings and the now cross, in the field only.
     const ringA = (1 - e) * (this.rings ? 1 : 0) * (1 - HOVER_DIM * this.hover);
     if (ringA > 0.02) {
@@ -891,13 +891,18 @@ export class Cloud {
   leaderRight(id) { if (this.labelSide.has(id)) return this.labelSide.get(id); const [x] = this.knotOf(id); return x >= this.cx - 4; }
 }
 
-/** A frame: a hairline box (as bright as boxA), rulers on all four sides unless
-    ticks is false, and crosshairs at the corners unless cross is false. */
-export function ruledRect(ctx, x0, y0, x1, y1, alpha = 1, { boxA = 0.09, ticks = true, cross = true } = {}) {
+/** A frame: a hairline box (as bright as boxA), L-shaped corners over it as
+    bright as corners (if given), rulers on all four sides unless ticks is false,
+    and crosshairs at the corners unless cross is false. */
+export function ruledRect(ctx, x0, y0, x1, y1, alpha = 1, { boxA = 0.09, ticks = true, cross = true, corners = 0 } = {}) {
   const W = x1 - x0, H = y1 - y0;
   ctx.lineWidth = 1;
   ctx.strokeStyle = `rgba(236,236,232,${boxA * alpha})`;
   ctx.beginPath(); ctx.rect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(W), Math.round(H)); ctx.stroke();
+  if (corners) {
+    ctx.strokeStyle = `rgba(236,236,232,${corners * alpha})`;
+    bracket(ctx, Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(W), Math.round(H), Math.min(18, W / 6));
+  }
   if (!ticks) return;
   ctx.strokeStyle = `rgba(236,236,232,${0.3 * alpha})`;
   ctx.beginPath();

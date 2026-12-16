@@ -628,18 +628,6 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
             const a = [-0.98, -2.16, 0.98, 2.16].find((t) => clearOfTracks(cloud.cx + Math.cos(t) * rr + 6, cloud.cy + Math.sin(t) * rr - 16, r.label.length * 10)) ?? -0.98;
             return <div key={r.label} className="cd-l cd-dim cd-ring" style={{ left: cloud.cx + Math.cos(a) * rr + 6, top: cloud.cy + Math.sin(a) * rr - 16 }}>{r.label}</div>;
           }) : null}
-          {model.cases.map((c) => {
-            const [x, y] = cloud.polar(c.angle, 0.99);
-            const tw = 10 * c.name.length + 16;
-            let right = Math.cos((c.angle * Math.PI) / 180) >= 0;
-            if (right && x + 8 + tw > size.w - 12) right = false;
-            else if (!right && x - 8 - tw < 12) right = true;
-            return (
-              <div key={c.id} className="cd-l cd-rim" style={right ? { left: x + 8, top: y - 7 } : { right: size.w - x + 8, top: y - 7 }}>
-                <span className="cd-dot" style={{ background: c.color }} />{c.name.toUpperCase()}
-              </div>
-            );
-          })}
         </div>
       ) : null}
 

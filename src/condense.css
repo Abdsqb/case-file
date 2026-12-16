@@ -152,7 +152,6 @@ html.motion-reduced .cd-toast { animation: none; transition: none; }
 .cd-fieldmarks { position: absolute; inset: 0; pointer-events: none; animation: cd-in 0.5s ease both; }
 .cd-fieldmarks > * { position: absolute; }
 .cd-center { width: 100px; text-align: center; }
-.cd-rim { color: var(--ink-3) !important; }
 /* The rings name themselves a little brighter than the cases do. */
 .cd-fieldmarks .cd-ring { color: rgba(236, 236, 232, 0.52); }
 

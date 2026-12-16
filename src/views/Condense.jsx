@@ -537,15 +537,15 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const edge = ready ? (size.w - (engine.current.room ?? field.side)) / 2 : 0;
   const colW = Math.min(280, edge - 72);
 
-  // Layers: the panes once they are out, and a flag over every node, kept
-  // from landing on one another (nearest the eye first, each lifted on a
-  // longer stem until it is clear).
+  // Layers: the panes once they are out, and, on the pane under the mouse
+  // only, a flag over each node, kept from landing on one another (nearest
+  // the eye first, each lifted on a longer stem until it is clear).
   const lay = useMemo(() => (ready && layers ? cloud.layerInfo() : null), [ready, layers, plotted, model, size]); // eslint-disable-line react-hooks/exhaustive-deps
   const flags = useMemo(() => {
-    if (!lay) return [];
+    if (!lay || pane < 0) return [];
     const placed = [], out = [];
     const items = model.entries.map((e, ei) => ({ e, k: cloud.entCase[ei] ?? 0, at: lay.spots.get(e.id), late: e.dayDiff != null && e.dayDiff < 0 }))
-      .filter((f) => f.at).sort((a, b) => b.at[1] - a.at[1]);
+      .filter((f) => f.at && f.k === pane).sort((a, b) => b.at[1] - a.at[1]);
     for (const f of items) {
       const w = 7 * (Math.min(18, f.e.title.length) + (f.late ? 6 : 0)) + 14;
       const right = f.at[0] + w < size.w - 12;
@@ -559,7 +559,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       out.push({ ...f, top, right });
     }
     return out;
-  }, [lay, model, size.w]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [lay, model, size.w, pane]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (engine.current) engine.current.flagTop = new Map(flags.map((f) => [f.e.id, f.top + 12])); }, [flags]);
   const inField = mode === 'field' || mode === 'look' || mode === 'drag';
   const nowMs = Date.now();
@@ -667,23 +667,15 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
         </div>
       ) : null}
 
-      {/* Layers: each pane's name at its near corner, and a flag over each node. */}
+      {/* Layers: the pane under the mouse flags its nodes. (Each pane's name is drawn on the pane itself.) */}
       {ready && inField && lay ? (
         <>
-          {lay.panes.map((pn) => {
-            const [x, y] = pn.quad.reduce((m, q) => (q[0] < m[0] ? q : m));
-            return (
-              <div key={pn.id} className={`cd-l cd-pane-tag${pane >= 0 && pane !== pn.k ? ' is-dim' : ''}${pane === pn.k ? ' is-on' : ''}`} style={{ left: x + 6, top: y - 18, '--c': pn.color }}>
-                {pad2(pn.k + 1)} &nbsp;{pn.name.toUpperCase()}
-              </div>
-            );
-          })}
           {flags.map((f) => (
             <button
               type="button"
               key={f.e.id}
-              className={`cd-ui cd-flag${f.right ? '' : ' is-left'}${pane >= 0 && pane !== f.k ? ' is-dim' : ''}`}
-              style={{ ...(f.right ? { left: f.at[0] } : { right: size.w - f.at[0] }), top: f.top, '--c': model.cases[f.k]?.color }}
+              className={`cd-ui cd-flag${f.right ? '' : ' is-left'}`}
+              style={{ ...(f.right ? { left: f.at[0] } : { right: size.w - f.at[0] }), top: f.top }}
               onClick={() => openEntry(f.e)}
               onPointerEnter={(ev) => { if (ev.pointerType === 'mouse') paneOn(f.k); }}
             >

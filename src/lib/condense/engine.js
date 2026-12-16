@@ -109,8 +109,8 @@ export function homesNear(n, at, use, r) {
 }
 
 /* A line of points: a link between two entries. Links within a case are
-   bright; those that join the cases into one web are faint and sparser. */
-const LINE = { per: 0.8, a: 0.62, crossPer: 0.55, crossA: 0.14 };   // points per px along it; how bright
+   bright; those that join the cases into one web are dimmer. */
+const LINE = { per: 0.9, a: 0.75, crossPer: 0.8, crossA: 0.34 };   // points per px along it; how bright
 
 /** A straight line from A to B, in the same shape as a curve (its bend at its middle). */
 function straight(A, B) {

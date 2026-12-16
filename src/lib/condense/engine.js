@@ -387,7 +387,7 @@ export class Cloud {
     const linkN = links.map((c) => Math.max(4, Math.round(c.len * (c.same ? LINE.per : LINE.crossPer) * linkK)));
     const linkTotal = linkN.reduce((t, n) => t + n, 0);
     const total = knots.reduce((t, k) => t + k.nodes + k.lines + 1, 0) + linkTotal + 8;
-    const g = group(total, ['kind', 'ent', 'la', 'lb', 'lu']);
+    const g = group(total, ['kind', 'ent', 'la', 'lb', 'lu', 'li']);
     let i = 0;
     const put = (x, y, a, sz, k, kind, ent) => {
       g.hx[i] = x; g.hy[i] = y; g.a[i] = a; g.sz[i] = sz; g.k[i] = k; g.d[i] = dampFor(k); g.kind[i] = kind; g.ent[i] = ent; g.ph[i] = r() * 6.283;
@@ -426,7 +426,12 @@ export class Cloud {
     });
     // The links: the same lines, belonging to both ends.
     const linkStart = i;
+    // Each line's first, middle and last points (see frame(): once its points
+    // have settled, the line is stroked between its ends, and they step aside).
+    const L3 = new Int32Array(links.length * 3), Lx = new Float32Array(links.length);
     links.forEach((c, li) => {
+      L3[li * 3] = i; L3[li * 3 + 1] = i + (linkN[li] >> 1); L3[li * 3 + 2] = i + linkN[li] - 1;
+      Lx[li] = 0.5 / Math.max(1, linkN[li] - 1);
       const lr = rng((c.a * 7919 + c.b * 104729) ^ 0x2545f491);
       const dim = model.entries[c.a].due == null && model.entries[c.b].due == null ? 0.6 : 1;
       // Evenly along it, on it exactly, all on one spring: a solid line.
@@ -434,10 +439,11 @@ export class Cloud {
         const u = (j + 0.5) / linkN[li];
         const [px, py] = onCurve(c, u);
         put(px, py, (c.same ? LINE.a : LINE.crossA) * (0.92 + 0.08 * lr()) * dim, 1.1, 0.035, 5, -1);
-        g.la[i - 1] = c.a + 1; g.lb[i - 1] = c.b + 1; g.lu[i - 1] = u;
+        g.la[i - 1] = c.a + 1; g.lb[i - 1] = c.b + 1; g.lu[i - 1] = u; g.li[i - 1] = li;
       }
     });
     const linkSpan = [linkStart, i - linkStart];
+    this.links = { n: links.length, at: L3, ext: Lx, dev: new Float32Array(links.length), settle: new Float32Array(links.length), a: new Float32Array(links.length), ends: new Float32Array(links.length * 4) };
     g.n = i;
     this.cloud = g;
     if (snap) {
@@ -804,6 +810,8 @@ export class Cloud {
 
     // The cloud.
     const g = this.cloud;
+    const LK = this.links || { n: 0 };
+    if (LK.n) LK.dev.fill(0);
     for (let i = 0; i < g.n; i++) {
       const kind = g.kind[i];
       const drift = kind === 1 ? 2.2 : kind === 0 ? 2.6 : 0.9;
@@ -831,6 +839,12 @@ export class Cloud {
       const lk = kind === 5, ends = lk ? [g.la[i] - 1, g.lb[i] - 1] : null;
       g.vx[i] = g.vx[i] * g.d[i] + (tx - g.x[i]) * g.k[i]; g.vy[i] = g.vy[i] * g.d[i] + (ty - g.y[i]) * g.k[i];
       g.x[i] += g.vx[i]; g.y[i] += g.vy[i];
+      if (lk) {
+        const li = g.li[i], d = Math.abs(g.x[i] - tx) + Math.abs(g.y[i] - ty);
+        if (d > LK.dev[li]) LK.dev[li] = d;
+        if (i === LK.at[li * 3]) { LK.ends[li * 4] = tx; LK.ends[li * 4 + 1] = ty; }
+        else if (i === LK.at[li * 3 + 2]) { LK.ends[li * 4 + 2] = tx; LK.ends[li * 4 + 3] = ty; }
+      }
       let a = g.a[i] * this.cloudDim;
       if (lk && drag && (ends[0] === dragEi || ends[1] === dragEi)) a *= 0.1;
       if (hv) a = hot ? Math.min(1, a + (Math.min(1, a * 1.6 + 0.12) - a) * hv) : lk && (ends[0] === hiEi || ends[1] === hiEi) ? a : a * (1 - HOVER_DIM * hv);
@@ -839,6 +853,14 @@ export class Cloud {
       if (opening) a *= g.ent[i] === openEi ? 1 - e : fadeCloud;
       if (lay) { if (cross) a *= 1 - lp; if (pk >= 0) a *= 1 - (1 - this.paneA[pk]) * lp; }
       g.m[i] = a;
+      if (lk && i === LK.at[g.li[i] * 3 + 1]) LK.a[g.li[i]] = a;
+    }
+
+    // A line whose points all sit on it is drawn as one stroke instead: evenly
+    // spaced points a pixel apart beat against the pixel grid in streaks.
+    for (let li = 0; li < LK.n; li++) {
+      const to = LK.dev[li] < 0.75 ? 1 : 0;
+      LK.settle[li] += (to - LK.settle[li]) * 0.2;
     }
 
     // The opened entry.
@@ -890,6 +912,28 @@ export class Cloud {
     // Points: one path per opacity band. The cloud goes through the camera.
     ctx.fillStyle = INK;
     for (const grp of [g, f, dg, p]) for (let i = 0; i < grp.n; i++) grp.band[i] = grp.m[i] < 0.03 ? 255 : Math.min(BANDS - 1, Math.floor(grp.m[i] * BANDS));
+    for (let i = 0; i < g.n; i++) {
+      if (g.kind[i] !== 5) continue;
+      const m = g.m[i] * (1 - LK.settle[g.li[i]]);
+      g.band[i] = m < 0.03 ? 255 : Math.min(BANDS - 1, Math.floor(m * BANDS));
+    }
+    if (LK.n) {
+      ctx.strokeStyle = INK; ctx.lineWidth = 1.1;
+      for (let b = 0; b < BANDS; b++) {
+        ctx.globalAlpha = (b + 0.6) / BANDS;
+        ctx.beginPath();
+        let any = false;
+        for (let li = 0; li < LK.n; li++) {
+          const m = LK.a[li] * LK.settle[li];
+          if (m < 0.03 || Math.min(BANDS - 1, Math.floor(m * BANDS)) !== b) continue;
+          const E = LK.ends, q = li * 4, x0 = E[q], y0 = E[q + 1], x1 = E[q + 2], y1 = E[q + 3], k = LK.ext[li];
+          ctx.moveTo(x0 + (x0 - x1) * k, y0 + (y0 - y1) * k); ctx.lineTo(x1 + (x1 - x0) * k, y1 + (y1 - y0) * k);
+          any = true;
+        }
+        if (any) ctx.stroke();
+      }
+      ctx.lineWidth = 1;
+    }
     for (let b = 0; b < BANDS; b++) {
       ctx.globalAlpha = (b + 0.6) / BANDS;
       ctx.beginPath();

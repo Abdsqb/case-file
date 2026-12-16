@@ -117,8 +117,6 @@ const LINE = { per: 0.9, a: 0.75, crossPer: 0.8, crossA: 0.34 };   // points per
    radians; scale is a pane's size against the frame; persp how far the eye
    sits (in frame sides); gapMax the most room between two panes. */
 const LAYER = { ms: 1500, tilt: 1.08, yaw: -0.36, scale: 0.8, persp: 4, gapMax: 0.34 };
-// A case's name on its pane: its size and spacing in the pane's own units, and its inset from the corner.
-const PANE_FONT = 22, PANE_SPACE = '7px', PANE_PAD = 20;
 function inQuad(q, x, y) {
   let sg = 0;
   for (let i = 0; i < 4; i++) {
@@ -280,7 +278,6 @@ export class Cloud {
     this.paneA = new Float32Array(0);
     this.entCase = [];          // entry index → case index
     this.flagTop = new Map();   // id → the y its flag's stem reaches up to (set by the view)
-    this.nameW = new Map();     // a case name's width, measured once
   }
 
   start() { if (!this.raf) this.raf = requestAnimationFrame(this.loop); }
@@ -909,38 +906,31 @@ export class Cloud {
     }
   }
 
-  /* Each case's pane: a plain outline, brighter while the mouse is on it, and
-     the case's name lying flat on it along its far left edge. */
+  /* Each case's pane, bordered like the flat field's square: a faint line
+     with stronger corners, all in the pane's own plane. Brighter while the
+     mouse is on it. */
   drawPanes(ctx) {
     const G = this.lay, h = this.field.side / 2, lp = this.layersV;
-    if (!this.fontFam) this.fontFam = getComputedStyle(this.canvas).fontFamily || 'sans-serif';
-    const font = `600 ${PANE_FONT}px ${this.fontFam}`;
+    const L = Math.min(28, h / 3);   // a corner's arms, in the pane's own units
     ctx.lineWidth = 1;
     this.model.cases.forEach((c, k) => {
       const dy = G.per[k].dy;
       const P = (u, v) => this.layerProj(G, u, v, G.yawC, G.yawS, dy);
-      const q = [[-h, -h], [h, -h], [h, h], [-h, h]].map(([u, v]) => P(u, v));
       const on = this.paneHover === k ? 1 : 0, a = lp * this.paneA[k];
+      const corners = [[-h, -h], [h, -h], [h, h], [-h, h]];
+      const q = corners.map(([u, v]) => P(u, v));
       ctx.beginPath(); q.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
-      ctx.globalAlpha = a * (0.012 + 0.025 * on); ctx.fillStyle = INK; ctx.fill();
-      ctx.globalAlpha = a * (0.22 + 0.5 * on); ctx.strokeStyle = INK; ctx.stroke();
-      // The name, in the pane's own plane: the canvas is mapped onto the pane
-      // (near enough, at the name's start) and the name written on it.
-      const text = `${String(k + 1).padStart(2, '0')}   ${c.name.toUpperCase()}`;
-      const key = `${text}|${font}`;
-      let w = this.nameW.get(key);
-      if (w == null) { ctx.font = font; ctx.letterSpacing = PANE_SPACE; w = ctx.measureText(text).width; this.nameW.set(key, w); }
-      const f = Math.min(1, (h * 2 - 2 * PANE_PAD) / w);
-      const u0 = -h + PANE_PAD, v0 = -h + PANE_PAD + PANE_FONT * f;
-      const [ox, oy] = P(u0, v0), [ux, uy] = P(u0 + 10, v0), [vx, vy] = P(u0, v0 + 10);
-      const d = this.dpr / 10;
-      ctx.setTransform((ux - ox) * d * f, (uy - oy) * d * f, (vx - ox) * d * f, (vy - oy) * d * f, ox * this.dpr, oy * this.dpr);
-      ctx.font = font; ctx.letterSpacing = PANE_SPACE; ctx.textBaseline = 'alphabetic';
-      ctx.globalAlpha = a * (0.4 + 0.55 * on); ctx.fillStyle = INK;
-      ctx.fillText(text, 0, 0);
-      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      if (on) { ctx.globalAlpha = a * 0.025; ctx.fillStyle = INK; ctx.fill(); }
+      ctx.globalAlpha = a * (0.12 + 0.18 * on); ctx.strokeStyle = INK; ctx.stroke();
+      ctx.globalAlpha = a * (0.3 + 0.45 * on);
+      ctx.beginPath();
+      for (const [u, v] of corners) {
+        const su = -Math.sign(u), sv = -Math.sign(v);   // the arms run in along both edges
+        const [x0, y0] = P(u + su * L, v), [x1, y1] = P(u, v), [x2, y2] = P(u, v + sv * L);
+        ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.lineTo(x2, y2);
+      }
+      ctx.stroke();
     });
-    ctx.letterSpacing = '0px';
     ctx.globalAlpha = 1;
   }
 

@@ -667,7 +667,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
         </div>
       ) : null}
 
-      {/* Layers: the pane under the mouse flags its nodes. (Each pane's name is drawn on the pane itself.) */}
+      {/* Layers: the pane under the mouse flags its nodes. */}
       {ready && inField && lay ? (
         <>
           {flags.map((f) => (

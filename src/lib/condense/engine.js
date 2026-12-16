@@ -112,6 +112,22 @@ export function homesNear(n, at, use, r) {
    bright; those that join the cases into one web are dimmer. */
 const LINE = { per: 0.9, a: 0.75, crossPer: 0.8, crossA: 0.34 };   // points per px along it; how bright
 
+/* Layers: the field tipped back and pulled apart into a pane per case, each
+   turned so its own slice of the field faces the eye. tilt and yaw in
+   radians; scale is a pane's size against the frame; persp how far the eye
+   sits (in frame sides); gapMax the most room between two panes. */
+const LAYER = { ms: 1500, tilt: 1.08, yaw: -0.36, scale: 0.8, persp: 4, gapMax: 0.34 };
+function inQuad(q, x, y) {
+  let sg = 0;
+  for (let i = 0; i < 4; i++) {
+    const [ax, ay] = q[i], [bx, by] = q[(i + 1) % 4];
+    const c = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+    if (!c) continue;
+    if (!sg) sg = Math.sign(c); else if (Math.sign(c) !== sg) return false;
+  }
+  return true;
+}
+
 /** A straight line from A to B, in the same shape as a curve (its bend at its middle). */
 function straight(A, B) {
   return { ax: A[0], ay: A[1], bx: B[0], by: B[1], cx: (A[0] + B[0]) / 2, cy: (A[1] + B[1]) / 2, len: Math.hypot(B[0] - A[0], B[1] - A[1]) };
@@ -255,6 +271,13 @@ export class Cloud {
     this.loop = this.loop.bind(this);
     this.snap = take();         // points left by the screen before, if any
     this.arriveFrom = null;
+    // Layers: 0 the flat field, 1 a pane per case (setLayers).
+    this.layersV = 0; this.layersT = 0; this.layersFrom = 0; this.layersAt = 0;
+    this.lay = null;            // the panes' shape this frame, while there are any
+    this.paneHover = -1;        // the case (its index) whose pane is under the mouse
+    this.paneA = new Float32Array(0);
+    this.entCase = [];          // entry index → case index
+    this.flagTop = new Map();   // id → the y its flag's stem reaches up to (set by the view)
   }
 
   start() { if (!this.raf) this.raf = requestAnimationFrame(this.loop); }
@@ -362,6 +385,9 @@ export class Cloud {
     };
 
     this.pos = new Map(); this.knotR = new Map(); this.entIndex = new Map(); this.lateIds = [];
+    const caseIx = new Map(model.cases.map((c, k) => [c.id, k]));
+    this.entCase = model.entries.map((en) => caseIx.get(en.caseId) ?? 0);
+    if (this.paneA.length !== model.cases.length) this.paneA = new Float32Array(model.cases.length).fill(1);
     const starts = new Map();
     model.entries.forEach((e, ei) => {
       const { kr, R, disk, kx, ky, nodes, lines } = knots[ei];
@@ -497,6 +523,70 @@ export class Cloud {
     const out = [];
     for (const e of this.model?.entries || []) { const [ex, ey] = this.pos.get(e.id); const d = Math.hypot(ex - x, ey - y); if (d <= r) out.push({ e, d, x: ex, y: ey }); }
     return out.sort((a, b) => a.d - b.d);
+  }
+
+  /* ---------------------------------- layers --------------------------------- */
+
+  setLayers(on) {
+    const t = on ? 1 : 0;
+    if (t === this.layersT) return;
+    this.layersFrom = this.layersV; this.layersT = t; this.layersAt = performance.now();
+    this.hoverId = null;
+    if (!on) this.paneHover = -1;
+  }
+
+  /** The panes part way out: t1 tips the field back and turns each case's
+      slice toward the eye, t2 pulls the panes apart. → what layerProj needs. */
+  layerGeom(t1, t2) {
+    const cases = this.model?.cases || [];
+    const n = Math.max(1, cases.length), side = this.field.side;
+    const S = 1 - (1 - LAYER.scale) * t1;
+    const tilt = LAYER.tilt * t1, cosT = Math.cos(tilt), sinT = Math.sin(tilt);
+    const yaw = LAYER.yaw * t1;
+    // How tall a pane is on screen, and how much room the stack may take.
+    const paneH = side * S * (Math.abs(Math.cos(yaw)) + Math.abs(Math.sin(yaw))) * cosT;
+    const room = Math.min(this.h - 120, side * 1.25);
+    const gap = n > 1 ? Math.min(side * LAYER.gapMax, Math.max(side * 0.08, (room - paneH) / (n - 1))) : 0;
+    const per = cases.map((c, k) => {
+      const turn = yaw + (((90 - c.angle) * Math.PI) / 180) * t1;
+      return { cs: Math.cos(turn), sn: Math.sin(turn), dy: (k - (n - 1) / 2) * gap * t2 };
+    });
+    return { S, cosT, sinT, D: side * LAYER.persp, yawC: Math.cos(yaw), yawS: Math.sin(yaw), per };
+  }
+
+  /** A point of the field (u, v from now) on a pane: turned by (cs, sn), tipped back, lifted by dy. */
+  layerProj(G, u, v, cs, sn, dy) {
+    const ur = u * cs - v * sn, vr = u * sn + v * cs;
+    const p = G.D / (G.D - vr * G.sinT);
+    return [this.cx + ur * p * G.S, this.cy + vr * G.cosT * p * G.S + dy];
+  }
+
+  /** Once the layers are out: each pane's corners, and where each entry's node sits. */
+  layerInfo() {
+    if (!this.model || !this.field) return { panes: [], spots: new Map() };
+    const G = this.layerGeom(1, 1), h = this.field.side / 2;
+    const panes = this.model.cases.map((c, k) => ({
+      k, id: c.id, name: c.name, color: c.color,
+      quad: [[-h, -h], [h, -h], [h, h], [-h, h]].map(([u, v]) => this.layerProj(G, u, v, G.yawC, G.yawS, G.per[k].dy)),
+    }));
+    const spots = new Map();
+    this.model.entries.forEach((en, ei) => {
+      const at = this.pos.get(en.id); if (!at) return;
+      const P = G.per[this.entCase[ei]];
+      spots.set(en.id, this.layerProj(G, at[0] - this.cx, at[1] - this.cy, P.cs, P.sn, P.dy));
+    });
+    return { panes, spots };
+  }
+
+  /** The pane under a point (its case index), or -1: of the panes it is in, the one whose middle is nearest. */
+  paneAt(x, y, info) {
+    let best = -1, bd = Infinity;
+    for (const pn of info.panes) {
+      if (!inQuad(pn.quad, x, y)) continue;
+      const d = Math.abs((pn.quad[0][1] + pn.quad[2][1]) / 2 - y);
+      if (d < bd) { bd = d; best = pn.k; }
+    }
+    return best;
   }
 
   /* ----------------------------- an entry, opened ---------------------------- */
@@ -664,6 +754,12 @@ export class Cloud {
     const el = now - this.zAt;
     this.z = this.zFrom + (this.zT - this.zFrom) * easeOut(Math.min(1, el / ZOOM_MS));
     const e = this.z;
+    // Layers, on their own clock; the panes not under the mouse step back.
+    const lp = this.layersFrom + (this.layersT - this.layersFrom) * ease(Math.min(1, (now - this.layersAt) / LAYER.ms));
+    this.layersV = lp;
+    const lay = lp > 0.001 && this.model ? this.layerGeom(ease(Math.min(1, lp / 0.6)), ease(Math.max(0, (lp - 0.35) / 0.65))) : null;
+    this.lay = lay;
+    for (let k = 0; k < this.paneA.length; k++) this.paneA[k] += ((this.paneHover < 0 || this.paneHover === k ? 1 : 0.18) - this.paneA[k]) * 0.14;
     this.cloudDim += (this.cloudDimT - this.cloudDim) * 0.12;
     this.lens.on += (this.lens.onT - this.lens.on) * 0.18;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -694,6 +790,13 @@ export class Cloud {
       if (drag && g.ent[i] === dragEi) { tx += drag.dx; ty += drag.dy; }
       const hot = hv && g.ent[i] === hiEi;
       if (hot) ty -= 4 * hv;
+      // On its case's pane. A link between two cases has no pane: it fades.
+      let pk = -1, cross = false;
+      if (lay) {
+        if (kind === 5) { const ca = this.entCase[g.la[i] - 1], cb = this.entCase[g.lb[i] - 1]; pk = ca ?? -1; cross = ca !== cb; }
+        else if (g.ent[i] >= 0) pk = this.entCase[g.ent[i]] ?? -1;
+        if (pk >= 0) { const P = lay.per[pk]; [tx, ty] = this.layerProj(lay, tx - this.cx, ty - this.cy, P.cs, P.sn, P.dy); }
+      }
       // A case line: it stays lit while either end is hovered, and steps out
       // of the way while either end is dragged.
       const lk = kind === 5, ends = lk ? [g.la[i] - 1, g.lb[i] - 1] : null;
@@ -705,6 +808,7 @@ export class Cloud {
       if (L.on > 0.01) { const d = Math.hypot(g.x[i] - L.x, g.y[i] - L.y); if (d < L.r) a = a + (g.a[i] - a) * L.on; }
       // While an entry is open the field thins to a faint ground; its own knot goes entirely.
       if (opening) a *= g.ent[i] === openEi ? 1 - e : fadeCloud;
+      if (lay) { if (cross) a *= 1 - lp; if (pk >= 0) a *= 1 - (1 - this.paneA[pk]) * lp; }
       g.m[i] = a;
     }
 
@@ -784,9 +888,12 @@ export class Cloud {
       this.arriveT = t;
       if (t >= 1) this.arriveFrom = null;
     } else this.arriveT = 1;
-    ruledRect(ctx, x0, y0, x1, y1, 1, { boxA: 0.12, ticks: false, cross: false, corners: 0.3 });   // a faint square, its corners stronger
+    // The square and the rings give way to the panes.
+    const flat = 1 - this.layersV;
+    if (flat > 0.01) ruledRect(ctx, x0, y0, x1, y1, flat, { boxA: 0.12, ticks: false, cross: false, corners: 0.3 });   // a faint square, its corners stronger
+    if (this.lay) this.drawPanes(ctx);
     // Time rings and the now cross, in the field only.
-    const ringA = (1 - e) * (this.rings ? 1 : 0) * (1 - HOVER_DIM * this.hover);
+    const ringA = (1 - e) * (this.rings ? 1 : 0) * (1 - HOVER_DIM * this.hover) * flat;
     if (ringA > 0.02) {
       ctx.setLineDash([1.4, 4]);
       ctx.strokeStyle = `rgba(236,236,232,${0.32 * ringA})`;
@@ -794,15 +901,49 @@ export class Cloud {
       ctx.setLineDash([]);
     }
     if (e < 0.98) {
-      ctx.strokeStyle = `rgba(236,236,232,${0.5 * (1 - e)})`;
+      ctx.strokeStyle = `rgba(236,236,232,${0.5 * (1 - e) * flat})`;
       ctx.beginPath(); ctx.moveTo(this.cx - 6, this.cy); ctx.lineTo(this.cx + 6, this.cy); ctx.moveTo(this.cx, this.cy - 6); ctx.lineTo(this.cx, this.cy + 6); ctx.stroke();
     }
+  }
+
+  /* Each case's pane: its outline in the case's colour, brighter while the mouse is on it. */
+  drawPanes(ctx) {
+    const G = this.lay, h = this.field.side / 2, lp = this.layersV;
+    ctx.lineWidth = 1;
+    this.model.cases.forEach((c, k) => {
+      const q = [[-h, -h], [h, -h], [h, h], [-h, h]].map(([u, v]) => this.layerProj(G, u, v, G.yawC, G.yawS, G.per[k].dy));
+      const on = this.paneHover === k ? 1 : 0, a = lp * this.paneA[k];
+      ctx.beginPath(); q.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
+      ctx.globalAlpha = a * (0.03 + 0.02 * on); ctx.fillStyle = c.color; ctx.fill();
+      ctx.globalAlpha = a * (0.4 + 0.45 * on); ctx.strokeStyle = c.color; ctx.stroke();
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  /* Layers: a stem up from every node to its flag, and trackers on the nodes of the pane under the mouse. */
+  drawFlags(ctx, e) {
+    const a0 = Math.max(0, (this.layersV - 0.75) / 0.25) * (1 - e);
+    if (a0 < 0.02) return;
+    ctx.lineWidth = 1;
+    this.model.entries.forEach((en, ei) => {
+      const k = this.entCase[ei], [x, y] = this.nodeOf(en.id), pa = this.paneA[k] ?? 1;
+      const top = this.flagTop.get(en.id);
+      if (top != null && top < y - 6) {
+        ctx.strokeStyle = `rgba(236,236,232,${0.45 * a0 * pa})`;
+        ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, y - 5); ctx.lineTo(Math.round(x) + 0.5, top); ctx.stroke();
+      }
+      if (this.paneHover === k) {
+        ctx.strokeStyle = `rgba(236,236,232,${0.9 * a0})`;
+        bracket(ctx, x - 10, y - 8, 20, 16, 5);
+      }
+    });
   }
 
   /* Trackers, links, the lens, the ghost of a new entry, the opened entry's steps. */
   drawMarks(ctx, e) {
     // Arriving from another screen, the marks wait for their points to land.
-    const fieldA = (1 - e) * Math.max(0, Math.min(1, ((this.arriveT ?? 1) - 0.55) / 0.45));
+    const fieldA = (1 - e) * Math.max(0, Math.min(1, ((this.arriveT ?? 1) - 0.55) / 0.45)) * (1 - this.layersV);   // no field marks on the panes
+    if (this.lay && this.layersV > 0.5 && e < 0.5) this.drawFlags(ctx, e);
     const L = this.lens;
     ctx.lineWidth = 1;
     if (fieldA > 0.02) {

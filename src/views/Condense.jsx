@@ -49,6 +49,7 @@ const TRACKS_DUE = [
   ['tomorrow', '2 DAYS', 'Due today or tomorrow, and anything late'],
 ];
 const RINGS_KEY = 'casefile:cloud:rings';
+const VIEW_KEY = 'casefile:cloud:view';   // flat | layers
 const HOLD_MS = 220;
 const MOVE_PX = 10;
 const RINGS = [{ days: 1, label: 'TOMORROW' }, { days: 7, label: '1 WEEK' }, { days: 14, label: '2 WEEKS' }];
@@ -161,6 +162,8 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const [landed, setLanded] = useState(null);
   const [track, setTrack] = useState(() => readStr(TRACK_KEY, 'high'));
   const [rings, setRings] = useState(() => readStr(RINGS_KEY, 'on') === 'on');
+  const [layers, setLayers] = useState(() => readStr(VIEW_KEY, 'flat') === 'layers');
+  const [pane, setPane] = useState(-1);             // the case (its index) whose pane is under the mouse
 
   const slots = useMemo(() => laterSlots(now), [now]);
   const preview = useMemo(() => (text.trim() ? readLine(text, model, now, open?.caseId) : null), [text, model, now, open?.caseId]);
@@ -171,7 +174,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   }, [model, track]);
 
   const S = useRef({});
-  S.current = { model, mode, slot, slots, open, size, text, views };
+  S.current = { model, mode, slot, slots, open, size, text, views, layers };
 
   /* ------------------------------ the engine ------------------------------ */
 
@@ -196,6 +199,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   }, [model]);
   useEffect(() => { engine.current.tracked = tracked.map((e) => e.id); }, [tracked]);
   useEffect(() => { engine.current.rings = rings; }, [rings]);
+  useEffect(() => { engine.current.setLayers(layers); if (!layers) setPane(-1); }, [layers]);
 
   /* The opened entry keeps up with its data: a step added or ticked, or gone. */
   const openSig = open ? `${open.id}|${open.title}|${open.subs.map((s) => `${s.id}:${s.title}:${s.completed ? 1 : 0}`).join(',')}` : '';
@@ -363,6 +367,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     if (ev.button > 0 || G.current) return;
     if (S.current.views?.menu) { if (!ev.target.closest('.cd-views')) setViews(null); return; }
     if (ev.target.closest('input, textarea, button, a, .cd-ui')) return;
+    if (S.current.layers) return;   // the panes are only looked at
     const x = ev.clientX, y = ev.clientY;
     try { rootRef.current.setPointerCapture(ev.pointerId); } catch { /* already gone */ }
     const st = S.current;
@@ -387,7 +392,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
      says how many are still open. */
   const middleOn = (ev) => {
     const st = S.current;
-    if (st.mode !== 'field' || st.views || G.current || !engine.current) return null;
+    if (st.mode !== 'field' || st.views || G.current || !engine.current || st.layers) return null;
     const tag = ev.target.closest('.cd-tag.is-track');
     if (tag) return model.entries.find((e) => String(e.id) === tag.dataset.id) || null;
     if (ev.target.closest('input, textarea, button, a, .cd-ui')) return null;
@@ -415,11 +420,14 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     cloud.hoverId = id;
     setHotId(id);
   };
-  const unhover = () => { if (engine.current) engine.current.hoverId = null; setHotId(null); };
+  const unhover = () => { if (engine.current) { engine.current.hoverId = null; engine.current.paneHover = -1; } setHotId(null); setPane(-1); };
+  const paneOn = (k) => { if (engine.current) engine.current.paneHover = k; setPane(k); };
 
   const onPointerMove = (ev) => {
     const g = G.current;
     if (!g) {
+      // On the panes, the mouse picks a pane.
+      if (S.current.layers) { if (!ev.target.closest('.cd-flag') && lay) paneOn(ev.pointerType === 'mouse' ? engine.current.paneAt(ev.clientX, ev.clientY, lay) : -1); return; }
       if (ev.target.closest('.cd-tag')) return;
       if (ev.pointerType === 'mouse' && !ev.target.closest('input, textarea, button, a, .cd-ui')) hoverAt(ev.clientX, ev.clientY);
       else unhover();
@@ -528,6 +536,31 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   // The columns either side keep the room the frame would have had; the frame sits a little inside it.
   const edge = ready ? (size.w - (engine.current.room ?? field.side)) / 2 : 0;
   const colW = Math.min(280, edge - 72);
+
+  // Layers: the panes once they are out, and a flag over every node, kept
+  // from landing on one another (nearest the eye first, each lifted on a
+  // longer stem until it is clear).
+  const lay = useMemo(() => (ready && layers ? cloud.layerInfo() : null), [ready, layers, plotted, model, size]); // eslint-disable-line react-hooks/exhaustive-deps
+  const flags = useMemo(() => {
+    if (!lay) return [];
+    const placed = [], out = [];
+    const items = model.entries.map((e, ei) => ({ e, k: cloud.entCase[ei] ?? 0, at: lay.spots.get(e.id), late: e.dayDiff != null && e.dayDiff < 0 }))
+      .filter((f) => f.at).sort((a, b) => b.at[1] - a.at[1]);
+    for (const f of items) {
+      const w = 7 * (Math.min(18, f.e.title.length) + (f.late ? 6 : 0)) + 14;
+      const right = f.at[0] + w < size.w - 12;
+      const x0 = right ? f.at[0] : f.at[0] - w;
+      let top = f.at[1] - 36;
+      for (const h of [24, 38, 52, 66, 80, 94, 108]) {
+        const t = f.at[1] - h - 12;
+        if (!placed.some((q) => x0 < q.x1 && x0 + w > q.x0 && t < q.y1 && t + 14 > q.y0)) { top = t; break; }
+      }
+      placed.push({ x0, x1: x0 + w, y0: top, y1: top + 14 });
+      out.push({ ...f, top, right });
+    }
+    return out;
+  }, [lay, model, size.w]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (engine.current) engine.current.flagTop = new Map(flags.map((f) => [f.e.id, f.top + 12])); }, [flags]);
   const inField = mode === 'field' || mode === 'look' || mode === 'drag';
   const nowMs = Date.now();
   const dateText = new Date(now).toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short' }).toUpperCase();
@@ -586,7 +619,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   return (
     <div
       ref={rootRef}
-      className={`cd is-${mode}${cloud?.portrait ? ' is-portrait' : ''}${arriving ? ' is-arriving' : ''}${hotId != null && mode === 'field' ? ' is-hovering' : ''}`}
+      className={`cd is-${mode}${layers ? ' is-layers' : ''}${cloud?.portrait ? ' is-portrait' : ''}${arriving ? ' is-arriving' : ''}${hotId != null && mode === 'field' ? ' is-hovering' : ''}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={(e) => endGesture(e)}
@@ -622,7 +655,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       ) : null}
 
       {/* The field's readouts. */}
-      {ready && inField ? (
+      {ready && inField && !layers ? (
         <div className="cd-fieldmarks" aria-hidden="true">
                                         <div className="cd-l cd-bright cd-center" style={{ left: cloud.cx - 50, top: cloud.cy + 12 }}>NOW</div>
           {rings ? RINGS.map((r, k) => {
@@ -634,8 +667,35 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
         </div>
       ) : null}
 
+      {/* Layers: each pane's name at its near corner, and a flag over each node. */}
+      {ready && inField && lay ? (
+        <>
+          {lay.panes.map((pn) => {
+            const [x, y] = pn.quad.reduce((m, q) => (q[0] < m[0] ? q : m));
+            return (
+              <div key={pn.id} className={`cd-l cd-pane-tag${pane >= 0 && pane !== pn.k ? ' is-dim' : ''}${pane === pn.k ? ' is-on' : ''}`} style={{ left: x + 6, top: y - 18, '--c': pn.color }}>
+                {pad2(pn.k + 1)} &nbsp;{pn.name.toUpperCase()}
+              </div>
+            );
+          })}
+          {flags.map((f) => (
+            <button
+              type="button"
+              key={f.e.id}
+              className={`cd-ui cd-flag${f.right ? '' : ' is-left'}${pane >= 0 && pane !== f.k ? ' is-dim' : ''}`}
+              style={{ ...(f.right ? { left: f.at[0] } : { right: size.w - f.at[0] }), top: f.top, '--c': model.cases[f.k]?.color }}
+              onClick={() => openEntry(f.e)}
+              onPointerEnter={(ev) => { if (ev.pointerType === 'mouse') paneOn(f.k); }}
+            >
+              <span className="cd-l">{short(f.e.title.toUpperCase(), 18)}</span>
+              {f.late ? <span className="cd-l cd-late">LATE</span> : null}
+            </button>
+          ))}
+        </>
+      ) : null}
+
       {/* Trackers' names. */}
-      {ready && (mode === 'field' || mode === 'look') ? (hoverLabel ? [...trackLabels, hoverLabel] : trackLabels).map((t) => (
+      {ready && !layers && (mode === 'field' || mode === 'look') ? (hoverLabel ? [...trackLabels, hoverLabel] : trackLabels).map((t) => (
         <button
           type="button"
           key={t.e.id}
@@ -727,6 +787,14 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
               {toastShown.undo && !toastLeaving ? <button type="button" className="cd-l cd-link" onClick={() => { toastShown.undo(); setToast(null); }}>UNDO</button> : null}
             </div>
           ) : null}
+          <div className="cd-k">
+            <span className="cd-l cd-dim">VIEW</span>
+            <span className="cd-toggles">
+              {[[false, 'FLAT'], [true, 'LAYERS']].map(([v, label]) => (
+                <button key={label} type="button" className={`cd-l cd-toggle${layers === v ? ' is-on' : ''}`} onClick={() => { setLayers(v); writeStr(VIEW_KEY, v ? 'layers' : 'flat'); }}>{label}</button>
+              ))}
+            </span>
+          </div>
           {[['TRACK', TRACKS], ['DUE', TRACKS_DUE]].map(([name, list]) => (
             <div className="cd-k" key={name}>
               <span className="cd-l cd-dim">{name}</span>

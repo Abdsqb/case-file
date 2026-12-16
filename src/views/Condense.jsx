@@ -291,7 +291,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const landingOf = useCallback((read) => {
     const cloud = engine.current;
     const kase = S.current.model.cases.find((c) => c.id === read.caseId);
-    const rn = read.due == null ? 0.95 : rnFor(read.due, Date.now());
+    const rn = read.due == null ? 0.97 : rnFor(read.due, Date.now());
     return cloud.polar(kase ? kase.angle : 0, rn);
   }, []);
 

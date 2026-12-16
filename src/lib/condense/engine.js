@@ -144,7 +144,7 @@ function spread(knots, entries, cases, cx, cy, RC) {
   if (n < 2) return;
   const caseAng = new Map(cases.map((c) => [c.id, c.angle]));
   const half = ((360 / Math.max(1, cases.length)) * 0.48 * Math.PI) / 180;
-  const lim = entries.map((e) => ({ a0: ((caseAng.get(e.caseId) ?? e.angle) * Math.PI) / 180, lo: Math.max(0.03, e.rn - 0.07) * RC, hi: (e.rn + 0.07) * RC }));
+  const lim = entries.map((e) => ({ a0: ((caseAng.get(e.caseId) ?? e.angle) * Math.PI) / 180, lo: Math.max(0.03, e.rn - 0.07) * RC, hi: Math.min(1, e.rn + 0.07) * RC }));   // never out past the frame
   const need = (A, B) => (A.R + B.R) * 0.9 + 4;
   const nudge = (K, mx, my) => {
     const rx = K.kx - cx, ry = K.ky - cy, rl = Math.hypot(rx, ry) || 1, ux = rx / rl, uy = ry / rl, along = mx * ux + my * uy;

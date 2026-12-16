@@ -56,7 +56,7 @@ export function dueText(entry, now) {
 export function rnFor(due, now, dayDiff) {
   const dd = dayDiff ?? Math.round((startOfDay(due) - startOfDay(now)) / DAY);
   if (dd < 0) return 0.05 + Math.min(0.06, -dd * 0.012);
-  return Math.min(0.92, 0.17 + 0.165 * Math.sqrt(Math.max(0, (due - now) / DAY) + 0.15));
+  return Math.min(0.93, 0.19 + 0.19 * Math.sqrt(Math.max(0, (due - now) / DAY) + 0.15));
 }
 /** The days, from now, that the frame's edge stands for. */
 export const EDGE_DAYS = Math.round(((0.92 - 0.17) / 0.165) ** 2 - 0.15);
@@ -96,7 +96,7 @@ export function buildModel(projects, now, overrides = {}) {
       const steps = subs.length;
       const stepsDone = subs.filter((s) => s.completed).length;
       // Distance out: late entries sit in the hot middle, the rest by time left.
-      const rn = due == null ? 0.94 + hash01(`${t.id}r`) * 0.04 : rnFor(due, now, dayDiff);
+      const rn = due == null ? 0.95 + hash01(`${t.id}r`) * 0.04 : rnFor(due, now, dayDiff);
       const jitter = (hash01(t.id) - 0.5) * Math.min(sector * 0.55, 50);
       entries.push({
         id: t.id,

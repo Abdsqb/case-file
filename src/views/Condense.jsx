@@ -6,6 +6,8 @@
  * due, direction is the case, and every entry raises a hill. High-priority
  * entries carry trackers joined by lines; their names ride along as it turns.
  *
+ *   mouse on it      the board lies flat, seen from above (2D), and holds still,
+ *                    so how far each entry is from now reads true
  *   tap a cloud      zoom into it: its own cloud, its steps as smaller clouds
  *                    around it, and its details on the side
  *   drag a cloud     a ruler of days; let go on one to move it there
@@ -166,6 +168,8 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const [layers, setLayers] = useState(() => readStr(VIEW_KEY, 'flat') === 'layers');
   const [pane, setPane] = useState(-1);             // the case (its index) whose pane is under the mouse
   const [turn, setTurn] = useState(0);              // bumps every few seconds while the board turns: names placed afresh
+  const flatOn = useRef(false);                     // the board lies flat (2D) while the mouse is on the field
+  const flatTimer = useRef(0);
 
   const slots = useMemo(() => laterSlots(now), [now]);
   const preview = useMemo(() => (text.trim() ? readLine(text, model, now, open?.caseId) : null), [text, model, now, open?.caseId]);
@@ -201,7 +205,11 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   }, [model]);
   useEffect(() => { engine.current.tracked = tracked.map((e) => e.id); }, [tracked]);
   useEffect(() => { engine.current.rings = rings; }, [rings]);
-  useEffect(() => { engine.current.setLayers(layers); if (!layers) setPane(-1); }, [layers]);
+  useEffect(() => {
+    engine.current.setLayers(layers);
+    if (!layers) setPane(-1);
+    else { flatOn.current = false; engine.current.setFlat(false); }
+  }, [layers]);
 
   /* The opened entry keeps up with its data: a step added or ticked, or gone. */
   const openSig = open ? `${open.id}|${open.title}|${open.subs.map((s) => `${s.id}:${s.title}:${s.completed ? 1 : 0}`).join(',')}` : '';
@@ -420,6 +428,16 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     cloud.hoverId = id;
     setHotId(id);
   };
+  /* With the mouse on the field the board lies flat, seen from above, so how
+     far each entry is from now reads true; off the field it tips back. Its
+     names are placed afresh once it has settled. */
+  const flatten = (on) => {
+    if (flatOn.current === on || !engine.current) return;
+    flatOn.current = on;
+    engine.current.setFlat(on);
+    clearTimeout(flatTimer.current);
+    flatTimer.current = setTimeout(() => setTurn((n) => n + 1), 760);
+  };
   const unhover = () => { if (engine.current) { engine.current.hoverId = null; engine.current.paneHover = -1; } setHotId(null); setPane(-1); };
   const paneOn = (k) => { if (engine.current) engine.current.paneHover = k; setPane(k); };
 
@@ -428,6 +446,10 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     if (!g) {
       // On the panes, the mouse picks a pane.
       if (S.current.layers) { if (!ev.target.closest('.cd-flag') && lay) paneOn(ev.pointerType === 'mouse' ? engine.current.paneAt(ev.clientX, ev.clientY, lay) : -1); return; }
+      if (S.current.mode === 'field' && engine.current?.field) {
+        const f = fieldFrame();
+        flatten(ev.pointerType === 'mouse' && ev.clientX >= f.x0 && ev.clientX <= f.x1 && ev.clientY >= f.y0 && ev.clientY <= f.y1);
+      }
       if (ev.target.closest('.cd-tag')) return;
       if (ev.pointerType === 'mouse' && !ev.target.closest('input, textarea, button, a, .cd-ui')) hoverAt(ev.clientX, ev.clientY);
       else unhover();
@@ -595,16 +617,22 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     }, 3000);
     return () => clearInterval(t);
   }, []);
+  /* Anything placed on the board (data-ride: a tracker's name, a ring's name,
+     NOW, where a sentence will land) moves with it between placings: by how
+     far its anchor (data-x, data-y when it was placed) has moved since. */
   const riders = useRef([]);
   useLayoutEffect(() => {
     const root = rootRef.current, cloud = engine.current;
     if (!root || !cloud) return;
-    const list = hoverLabel ? [...trackLabels, hoverLabel] : trackLabels;
-    riders.current = list.map((t) => ({ id: t.e.id, x: t.x, y: t.y, was: '', el: root.querySelector(`.cd-tag.is-track[data-id="${CSS.escape(String(t.e.id))}"]`) }));
+    const ids = new Map(model.entries.map((e) => [String(e.id), e.id]));
+    riders.current = [...root.querySelectorAll('[data-ride]')].map((el) => {
+      const d = el.dataset, id = ids.get(d.id), rn = +d.rn, a = +d.a, deg = +d.deg;
+      const at = { knot: () => cloud.knotOf(id), ring: () => cloud.ringPoint(rn, a), land: () => cloud.polar(deg, rn) }[d.ride] || (() => [cloud.cx, cloud.by]);
+      return { el, at, x: +d.x, y: +d.y, was: '' };
+    });
     const ride = () => {
       for (const r of riders.current) {
-        if (!r.el) continue;
-        const [x, y] = cloud.knotOf(r.id);
+        const [x, y] = r.at();
         const t = `${(x - r.x).toFixed(1)}px ${(y - r.y).toFixed(1)}px`;
         if (t !== r.was) { r.el.style.translate = t; r.was = t; }
       }
@@ -631,7 +659,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       onPointerMove={onPointerMove}
       onPointerUp={(e) => endGesture(e)}
       onPointerCancel={(e) => endGesture(e, true)}
-      onPointerLeave={unhover}
+      onPointerLeave={() => { unhover(); flatten(false); }}
       onMouseDown={onMouseDown}
       onAuxClick={onAuxClick}
       onContextMenu={(e) => { if (!e.target.closest('input, textarea')) e.preventDefault(); }}
@@ -664,13 +692,13 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       {/* The field's readouts. */}
       {ready && inField && !layers ? (
         <div className="cd-fieldmarks" aria-hidden="true">
-                                        <div className="cd-l cd-bright cd-center" style={{ left: cloud.cx - 50, top: cloud.by + 9 }}>NOW</div>
+                                        <div className="cd-l cd-bright cd-center" data-ride="now" data-x={cloud.cx} data-y={cloud.by} style={{ left: cloud.cx - 50, top: cloud.by + 9 }}>NOW</div>
           {rings ? RINGS.map((r, k) => {
             // On the ring as it lies on the board: the first of a few angles where the name does not sit on a tracker's.
-            const at = (t) => { const [x, y] = cloud.ringPoint(cloud.ringRn[k] || 0, t); return [x + 6, y - 16]; };
+            const rn = cloud.ringRn[k] || 0, at = (t) => { const [x, y] = cloud.ringPoint(rn, t); return [x + 6, y - 16]; };
             const a = [-0.98, -2.16, 0.98, 2.16].find((t) => clearOfTracks(...at(t), r.label.length * 10)) ?? -0.98;
             const [x, y] = at(a);
-            return <div key={r.label} className="cd-l cd-dim cd-ring" style={{ left: x, top: y }}>{r.label}</div>;
+            return <div key={r.label} className="cd-l cd-dim cd-ring" data-ride="ring" data-rn={rn} data-a={a} data-x={x - 6} data-y={y + 16} style={{ left: x, top: y }}>{r.label}</div>;
           }) : null}
         </div>
       ) : null}
@@ -700,6 +728,9 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
           type="button"
           key={t.e.id}
           data-id={t.e.id}
+          data-ride="knot"
+          data-x={t.x}
+          data-y={t.y}
           className={`cd-ui cd-tag is-track${t.right ? '' : ' is-left'}${mode === 'look' ? ' is-faded' : ''}${t.e.id === hotId ? ' is-hot' : ''}`}
           style={t.right ? { left: t.ax, top: t.top } : { right: size.w - t.ax, top: t.top }}
           onClick={() => openEntry(t.e)}
@@ -739,9 +770,9 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
         </div>
       ) : null}
       {preview && preview.caseId && mode === 'field' && ready ? (() => {
-        const [x, y] = landingOf(preview);
+        const [x, y] = landingOf(preview), [deg, rn] = landingAt(preview);
         return (
-          <div className="cd-tag is-ghost" style={{ left: x + 28, top: y - 44 }}>
+          <div className="cd-tag is-ghost" data-ride="land" data-deg={deg} data-rn={rn} data-x={x} data-y={y} style={{ left: x + 28, top: y - 44 }}>
             <div className="cd-l cd-bright">WILL LAND HERE</div>
             <div className="cd-l">{preview.caseName.toUpperCase()} · {preview.due != null ? dayLabel(preview.due) : 'NO DATE'}</div>
           </div>

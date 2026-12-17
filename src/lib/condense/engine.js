@@ -2,7 +2,8 @@
  * engine.js — the cloud, drawn on a canvas.
  *
  * The field: a square frame; inside it the archive as a board of pins, seen
- * at a slant and turning slowly with the clock. The middle is now, the
+ * at a slant and turning slowly with the clock. With the mouse on the field
+ * it lies flat and holds still, seen from straight above (setFlat). The middle is now, the
  * distance out is time until due, the direction is the case. Every entry
  * pushes the pins round it up into a soft hill (wider the more is written in
  * it, taller if it is high priority) with a small dot on its top; a late
@@ -122,9 +123,8 @@ export function homesNear(n, at, use, r) {
    against its entry's size; high how much taller a high-priority entry
    stands; a0, a1 a pin's brightness on the flat and at a hilltop; cap the
    radius of the dot on a hilltop (px, least and most); yaw0 where the turn
-   starts from. */
-const PIN = { tilt: 0.95, turn: 0.015, gap: 14, reach: 1.06, scale: 0.92, drop: 0.05, lift: 0.24, width: 2.4, high: 1.4, a0: 0.2, a1: 0.6, cap: [2.6, 4], yaw0: -0.3 };
-PIN.cos = Math.cos(PIN.tilt); PIN.sin = Math.sin(PIN.tilt);
+   starts from; flatMs how long it takes to lie flat (setFlat) or tip back. */
+const PIN = { tilt: 0.95, turn: 0.015, gap: 14, reach: 1.06, scale: 0.92, drop: 0.05, lift: 0.36, width: 2.4, high: 1.4, a0: 0.2, a1: 0.6, cap: [2.6, 4], yaw0: -0.3, flatMs: 700 };
 
 /* Layers: the field tipped back and pulled apart into a pane per case, each
    turned so its own slice of the field faces the eye. tilt and yaw in
@@ -254,6 +254,12 @@ export class Cloud {
     this.flagTop = new Map();   // id → the y its flag's stem reaches up to (set by the view)
     // The board: its turn this frame (cos, sin), its size and middle on the screen.
     this.yc = 1; this.ys = 0; this.bs = PIN.scale; this.by = 0;
+    this.tc = Math.cos(PIN.tilt); this.ts = Math.sin(PIN.tilt);   // its tilt this frame (cos, sin)
+    // It starts turned by the clock, so it is about where it was left.
+    this.yaw = PIN.yaw0 + (this.calm ? 0 : ((Date.now() / 1000) * PIN.turn) % (2 * Math.PI));
+    this.turnAt = performance.now();
+    // 2D: 0 tipped back, 1 lying flat, seen from straight above (setFlat).
+    this.flatV = 0; this.flatT = 0; this.flatFrom = 0; this.flatAt = 0;
     this.flat = new Map();      // entry id → [u, v, z]: its hilltop on the board, from now
     this.pinN = 0;              // the cloud's first pinN points are the pins
     this.onFrame = null;        // the view's, after each frame (names ride with their nodes)
@@ -295,7 +301,7 @@ export class Cloud {
     this.cx = this.field.cx; this.cy = this.field.cy;
     this.R = side * 0.47;
     this.bs = PIN.scale;
-    this.by = this.cy + side * PIN.drop;
+    this.by = this.cy + side * PIN.drop * (1 - this.flatV);
     if (this.model) this.setModel(this.model, { keep: false });
     if (this.openId != null && this.openEntry && this.zT === 1) this.open(this.openEntry, { refresh: true });
   }
@@ -312,24 +318,39 @@ export class Cloud {
     return this.onBoard(x - this.cx, y - this.cy, this.lift(1));
   }
 
-  /** The board's turn now: by the clock, so it is where it was left. Still for reduced motion. */
-  turn() {
-    const yaw = PIN.yaw0 + (this.calm ? 0 : ((Date.now() / 1000) * PIN.turn) % (2 * Math.PI));
-    this.yc = Math.cos(yaw); this.ys = Math.sin(yaw);
+  /** The board as it is now: how far it lies flat, its tilt and middle, and its turn, which slows to a stop while it lies flat. Still for reduced motion. */
+  turn(now = performance.now()) {
+    this.flatV = this.flatFrom + (this.flatT - this.flatFrom) * ease(Math.min(1, Math.max(0, now - this.flatAt) / PIN.flatMs));
+    const tilt = PIN.tilt * (1 - this.flatV);
+    this.tc = Math.cos(tilt); this.ts = Math.sin(tilt);
+    if (this.field) this.by = this.cy + this.field.side * PIN.drop * (1 - this.flatV);
+    const dt = Math.min(0.1, Math.max(0, (now - this.turnAt) / 1000));
+    this.turnAt = now;
+    if (!this.calm) this.yaw = (this.yaw + dt * PIN.turn * (1 - this.flatV)) % (2 * Math.PI);
+    this.yc = Math.cos(this.yaw); this.ys = Math.sin(this.yaw);
+  }
+
+  /** 2D: the board lies flat and is seen from straight above (the hills show only as brighter pins), so how far each entry is from now reads true. */
+  setFlat(on) {
+    const t = on ? 1 : 0;
+    if (t === this.flatT) return;
+    const now = performance.now();
+    this.flatFrom = this.flatFrom + (this.flatT - this.flatFrom) * ease(Math.min(1, Math.max(0, now - this.flatAt) / PIN.flatMs));
+    this.flatT = t; this.flatAt = now;
   }
 
   /** A point of the board, (u, v) from now and z up, on the screen as the board is turned now. */
   onBoard(u, v, z = 0) {
-    return [this.cx + (u * this.yc - v * this.ys) * this.bs, this.by + ((u * this.ys + v * this.yc) * PIN.cos - z * PIN.sin) * this.bs];
+    return [this.cx + (u * this.yc - v * this.ys) * this.bs, this.by + ((u * this.ys + v * this.yc) * this.tc - z * this.ts) * this.bs];
   }
 
   /** How high the pins stand where the hills sum to f: a lone hill is lift, a crowd rises more slowly. */
   lift(f) { return (this.R * PIN.lift * f) / (1 + 0.3 * f); }
 
-  /** A point on a time ring as it lies on the board (an ellipse, which the turning does not move); a is its angle. */
+  /** A point on a time ring as it lies on the board (an ellipse, a circle in 2D; the turning does not move it); a is its angle. */
   ringPoint(rn, a) {
     const r = rn * this.R * this.bs;
-    return [this.cx + Math.cos(a) * r, this.by + Math.sin(a) * r * PIN.cos];
+    return [this.cx + Math.cos(a) * r, this.by + Math.sin(a) * r * this.tc];
   }
 
   /** The frame as it is drawn now (it moves when an entry is opened). */
@@ -797,10 +818,10 @@ export class Cloud {
     const hv = this.hover > 0.005 ? this.hover : 0, hiEi = this.hoverEi;
 
     // The board, turned as it is now.
-    this.turn();
+    this.turn(now);
     const g = this.cloud;
     const bl = lay ? ease(lp) : 0;   // how far the entries have gone over to their panes
-    const S = this.bs, yc = this.yc, ys = this.ys, cT = PIN.cos, sT = PIN.sin, bx = this.cx, by = this.by, rim = this.R * PIN.reach;
+    const S = this.bs, yc = this.yc, ys = this.ys, cT = this.tc, sT = this.ts, tip = 1 - this.flatV, bx = this.cx, by = this.by, rim = this.R * PIN.reach;
     for (let i = 0; i < g.n; i++) {
       const kind = g.kind[i], ent = g.ent[i], u = g.fx[i], v = g.fy[i], ox = g.ox[i], oy = g.oy[i];
       const depth = u * ys + v * yc;   // toward the eye
@@ -824,7 +845,7 @@ export class Cloud {
       g.vx[i] = g.vx[i] * g.d[i] + (tx - g.x[i]) * g.k[i]; g.vy[i] = g.vy[i] * g.d[i] + (ty - g.y[i]) * g.k[i];
       g.x[i] += g.vx[i]; g.y[i] += g.vy[i];
       let a = g.a[i] * this.cloudDim;
-      if (kind === 6) a *= 0.78 + 0.22 * Math.max(0, Math.min(1, (depth / rim + 1) / 2));   // the near side a little brighter
+      if (kind === 6) a *= 1 - 0.22 * tip * (1 - Math.max(0, Math.min(1, (depth / rim + 1) / 2)));   // tipped back, the near side a little brighter
       // Hover: the dot brightens, its own hill stays as it is, the rest steps back.
       if (hv) a = ent >= 0 && ent === hiEi ? Math.min(1, a + (Math.min(1, a * 1.6 + 0.12) - a) * hv) : kind === 6 && g.own[i] === hiEi ? a : a * (1 - HOVER_DIM * hv);
       if (L.on > 0.01) { const d = Math.hypot(g.x[i] - L.x, g.y[i] - L.y); if (d < L.r) a = a + (g.a[i] - a) * L.on; }
@@ -927,7 +948,7 @@ export class Cloud {
     if (ringA > 0.02) {
       ctx.setLineDash([1.4, 4]);
       ctx.strokeStyle = `rgba(236,236,232,${0.32 * ringA})`;
-      for (const rn of this.ringRn) { const r = rn * this.R * this.bs; ctx.beginPath(); ctx.ellipse(this.cx, this.by, r, r * PIN.cos, 0, 0, 6.283); ctx.stroke(); }
+      for (const rn of this.ringRn) { const r = rn * this.R * this.bs; ctx.beginPath(); ctx.ellipse(this.cx, this.by, r, r * this.tc, 0, 0, 6.283); ctx.stroke(); }
       ctx.setLineDash([]);
     }
     if (e < 0.98) {

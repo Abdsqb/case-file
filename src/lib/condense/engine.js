@@ -1,22 +1,26 @@
 /**
  * engine.js — the cloud, drawn on a canvas.
  *
- * The field: a square frame with rulers and crosshairs; inside it the archive
- * as one cloud of points. The middle is now, the distance out is time until
- * due, the direction is the case. Every entry is a knot of points, bigger the
- * more is written in it. Chosen entries carry trackers (corner brackets, a
+ * The field: a square frame; inside it the archive as a board of pins, seen
+ * at a slant and turning slowly with the clock. The middle is now, the
+ * distance out is time until due, the direction is the case. Every entry
+ * pushes the pins round it up into a soft hill (wider the more is written in
+ * it, taller if it is high priority) with a small dot on its top; a late
+ * entry's hill is red. Chosen entries carry trackers (corner brackets, a
  * leader to their name, a line to the next one).
  *
- * Opening an entry leaves the frame where it is: the field thins away while
- * its points come together, in the same square, into the entry's own cloud,
- * with its steps as smaller clouds around it. Closing lets them go back.
+ * Opening an entry leaves the frame where it is: the board thins away while
+ * points come together, in the same square, into the entry's own cloud, with
+ * its steps as smaller clouds around it. Closing lets them go back.
  *
  * Groups of points, each a set of typed arrays:
- *   cloud   the archive: the entries (nuclei) and the lines between them
+ *   cloud   the archive: the pins, then each entry's dot
  *   detail  the opened entry and its steps
  *   free    a new sentence streaming in, a finished entry breaking up
  * Every point springs toward a home with damping set from its stiffness, so
- * it arrives without overshooting (critically damped, near enough).
+ * it arrives without overshooting (critically damped, near enough). A point
+ * of the board keeps its place on the board (fx, fy, and its height pz); its
+ * home on the screen is worked out again every frame as the board turns.
  *
  * Drawing is one path per opacity band, not a fill per point.
  *
@@ -108,10 +112,19 @@ export function homesNear(n, at, use, r) {
   };
 }
 
-/* A line of points: a link between two entries. Links within a case are
-   bright; those that join the cases into one web are dimmer. */
-// Every link alike, within a case or across: points per px along it, and how bright.
-const LINE = { per: 1.7, a: 0.8, crossPer: 1.7, crossA: 0.8 };
+/* The board of pins. tilt is how far it leans back (radians); turn how fast
+   it goes round (radians a second: once every seven minutes); gap the room
+   between two pins (px, so a phone's board is no denser than a desktop's);
+   reach its radius against the field's; scale its size on the screen
+   against the flat field; drop how far below the frame's middle its middle
+   sits (in frame sides), for the hills to rise into the room above; lift a
+   lone hill's height against the field's radius; width a hill's spread
+   against its entry's size; high how much taller a high-priority entry
+   stands; a0, a1 a pin's brightness on the flat and at a hilltop; cap the
+   radius of the dot on a hilltop (px, least and most); yaw0 where the turn
+   starts from. */
+const PIN = { tilt: 0.95, turn: 0.015, gap: 14, reach: 1.06, scale: 0.92, drop: 0.05, lift: 0.24, width: 2.4, high: 1.4, a0: 0.2, a1: 0.6, cap: [2.6, 4], yaw0: -0.3 };
+PIN.cos = Math.cos(PIN.tilt); PIN.sin = Math.sin(PIN.tilt);
 
 /* Layers: the field tipped back and pulled apart into a pane per case, each
    turned so its own slice of the field faces the eye. tilt and yaw in
@@ -128,12 +141,6 @@ function inQuad(q, x, y) {
   }
   return true;
 }
-
-/** A straight line from A to B, in the same shape as a curve (its bend at its middle). */
-function straight(A, B) {
-  return { ax: A[0], ay: A[1], bx: B[0], by: B[1], cx: (A[0] + B[0]) / 2, cy: (A[1] + B[1]) / 2, len: Math.hypot(B[0] - A[0], B[1] - A[1]) };
-}
-const onCurve = (c, u) => { const w = 1 - u; return [w * w * c.ax + 2 * w * u * c.cx + u * u * c.bx, w * w * c.ay + 2 * w * u * c.cy + u * u * c.by]; };
 
 /**
  * An entry as a dot: a small solid circle of points, a pixel apart, its rim a
@@ -199,55 +206,6 @@ function spread(knots, entries, cases, cx, cy, RC) {
   for (let i = 0; i < n; i++) knots[i].R *= shrink[i];
 }
 
-/* The web: entries of one case joined nearest first (a tree, bright), and
-   every entry joined to its nearest few of any case (faint), so no entry
-   stands alone. Each link starts just outside the dots it joins. */
-const WEB_NEAR = 3;
-function webLinks(entries, knots) {
-  const caseOf = (i) => entries[i].caseId ?? entries[i].caseName;
-  const dist = (a, b) => Math.hypot(knots[a].kx - knots[b].kx, knots[a].ky - knots[b].ky);
-  const pairs = new Map();
-  const add = (a, b, same) => { const k = a < b ? a + ',' + b : b + ',' + a; const had = pairs.get(k); if (!had || (same && !had.same)) pairs.set(k, { a: Math.min(a, b), b: Math.max(a, b), same }); };
-  const by = new Map();
-  entries.forEach((e, i) => { const k = caseOf(i); if (!by.has(k)) by.set(k, []); by.get(k).push(i); });
-  for (const ids of by.values()) {
-    const inT = [ids[0]], rest = new Set(ids.slice(1));
-    while (rest.size) {
-      let best = null;
-      for (const a of inT) for (const b of rest) { const d = dist(a, b); if (!best || d < best[2]) best = [a, b, d]; }
-      rest.delete(best[1]); inT.push(best[1]);
-      add(best[0], best[1], true);
-    }
-  }
-  for (let i = 0; i < entries.length; i++) {
-    const near = entries.map((_, j) => j).filter((j) => j !== i).sort((p, q) => dist(i, p) - dist(i, q)).slice(0, WEB_NEAR);
-    for (const j of near) add(i, j, caseOf(i) === caseOf(j));
-  }
-  // Everything in one web: where the links so far leave separate groups, the
-  // shortest gap between two groups is bridged, until there is only one.
-  const root = entries.map((_, i) => i);
-  const find = (i) => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
-  for (const { a, b } of pairs.values()) root[find(a)] = find(b);
-  const gaps = [];
-  for (let i = 0; i < entries.length; i++) for (let j = i + 1; j < entries.length; j++) gaps.push([i, j, dist(i, j)]);
-  gaps.sort((p, q) => p[2] - q[2]);
-  for (const [i, j] of gaps) {
-    const ri = find(i), rj = find(j);
-    if (ri === rj) continue;
-    root[ri] = rj;
-    add(i, j, caseOf(i) === caseOf(j));
-  }
-  const out = [];
-  for (const { a, b, same } of pairs.values()) {
-    const A = knots[a], B = knots[b], d = dist(a, b);
-    const ta = A.dot + 2, tb = B.dot + 2;
-    if (d < ta + tb + 3) continue;   // touching: nothing to draw between them
-    const ux = (B.kx - A.kx) / d, uy = (B.ky - A.ky) / d;
-    out.push({ ...straight([A.kx + ux * ta, A.ky + uy * ta], [B.kx - ux * tb, B.ky - uy * tb]), a, b, same });
-  }
-  return out;
-}
-
 export class Cloud {
   constructor(canvas) {
     this.canvas = canvas;
@@ -294,6 +252,11 @@ export class Cloud {
     this.entCase = [];          // entry index → case index
     this.paneSlot = []; this.paneCount = 0;
     this.flagTop = new Map();   // id → the y its flag's stem reaches up to (set by the view)
+    // The board: its turn this frame (cos, sin), its size and middle on the screen.
+    this.yc = 1; this.ys = 0; this.bs = PIN.scale; this.by = 0;
+    this.flat = new Map();      // entry id → [u, v, z]: its hilltop on the board, from now
+    this.pinN = 0;              // the cloud's first pinN points are the pins
+    this.onFrame = null;        // the view's, after each frame (names ride with their nodes)
   }
 
   start() { if (!this.raf) this.raf = requestAnimationFrame(this.loop); }
@@ -331,13 +294,42 @@ export class Cloud {
     this.dframe = this.field;        // an opened entry stays in the same square
     this.cx = this.field.cx; this.cy = this.field.cy;
     this.R = side * 0.47;
+    this.bs = PIN.scale;
+    this.by = this.cy + side * PIN.drop;
     if (this.model) this.setModel(this.model, { keep: false });
     if (this.openId != null && this.openEntry && this.zT === 1) this.open(this.openEntry, { refresh: true });
   }
 
-  polar(deg, rn) {
+  /** The flat field: where a direction and distance from now lie, before the board is tipped and turned. */
+  flatPolar(deg, rn) {
     const a = (deg * Math.PI) / 180;
     return [this.cx + Math.cos(a) * rn * this.R, this.cy + Math.sin(a) * rn * this.R];
+  }
+
+  /** Where a new entry at this direction and distance would stand on the screen now (on a lone hill's top). */
+  polar(deg, rn) {
+    const [x, y] = this.flatPolar(deg, rn);
+    return this.onBoard(x - this.cx, y - this.cy, this.lift(1));
+  }
+
+  /** The board's turn now: by the clock, so it is where it was left. Still for reduced motion. */
+  turn() {
+    const yaw = PIN.yaw0 + (this.calm ? 0 : ((Date.now() / 1000) * PIN.turn) % (2 * Math.PI));
+    this.yc = Math.cos(yaw); this.ys = Math.sin(yaw);
+  }
+
+  /** A point of the board, (u, v) from now and z up, on the screen as the board is turned now. */
+  onBoard(u, v, z = 0) {
+    return [this.cx + (u * this.yc - v * this.ys) * this.bs, this.by + ((u * this.ys + v * this.yc) * PIN.cos - z * PIN.sin) * this.bs];
+  }
+
+  /** How high the pins stand where the hills sum to f: a lone hill is lift, a crowd rises more slowly. */
+  lift(f) { return (this.R * PIN.lift * f) / (1 + 0.3 * f); }
+
+  /** A point on a time ring as it lies on the board (an ellipse, which the turning does not move); a is its angle. */
+  ringPoint(rn, a) {
+    const r = rn * this.R * this.bs;
+    return [this.cx + Math.cos(a) * r, this.by + Math.sin(a) * r * PIN.cos];
   }
 
   /** The frame as it is drawn now (it moves when an entry is opened). */
@@ -355,6 +347,7 @@ export class Cloud {
     const first = !this.model;
     const old = this.cloud;
     const oldStart = this.entStart || new Map();
+    const oldPins = this.pinN;
     this.model = model;
     const r = rng(11);
     // Arriving from another screen of points: every point starts at the
@@ -364,43 +357,68 @@ export class Cloud {
     const sr = rng(4517);
     if (snap) { this.arriveFrom = snap.frame; this.arriveAt = performance.now(); }
     const cases = model.cases;
+    this.turn();
 
-    // Nothing but the entries and the lines between them: no dust.
-    // Each entry is a dot (above), a little wider the bigger it
-    // is, set apart from any it would land on (spread()).
+    // Where each entry stands on the board, set apart from any it would land
+    // on (spread()).
     const knots = model.entries.map((e) => {
-      const [kx, ky] = this.polar(e.angle, e.rn);
+      const [kx, ky] = this.flatPolar(e.angle, e.rn);
       return { kx, ky, R: this.R * (0.034 + 0.034 * Math.min(1, Math.max(0, (e.size - 36) / 160))) };
     });
     spread(knots, model.entries, cases, this.cx, this.cy, this.R);
-    model.entries.forEach((e, ei) => {
-      const k = knots[ei];
-      k.kr = rng(hash(e.id));
-      k.dot = Math.max(3.6, Math.min(5.5, k.R * 0.45));
-      k.disk = dotOf(k.dot);
-      k.nodes = k.disk.length;
-      k.lines = 0;
+    // Its hill: wider the more is written in it, taller if it is high
+    // priority, lower if it has no day.
+    const hills = model.entries.map((e, ei) => {
+      const k = knots[ei], s = k.R * PIN.width;
+      return { u: k.kx - this.cx, v: k.ky - this.cy, s2: 2 * s * s, w: (e.priority === 'high' ? PIN.high : 1) * (e.due == null ? 0.55 : 1), late: e.dayDiff != null && e.dayDiff < 0 };
     });
-    const links = webLinks(model.entries, knots);
-    const linkLen = links.reduce((t, c) => t + c.len * (c.same ? LINE.per : LINE.crossPer), 0);
-    const linkK = Math.min(1, 14000 / (linkLen || 1));   // a guard: some thousands of points at most
-    const linkN = links.map((c) => Math.max(4, Math.round(c.len * (c.same ? LINE.per : LINE.crossPer) * linkK)));
-    const linkTotal = linkN.reduce((t, n) => t + n, 0);
-    const total = knots.reduce((t, k) => t + k.nodes + k.lines + 1, 0) + linkTotal + 8;
-    const g = group(total, ['kind', 'ent', 'la', 'lb', 'lu', 'li']);
-    let i = 0;
-    const put = (x, y, a, sz, k, kind, ent) => {
-      g.hx[i] = x; g.hy[i] = y; g.a[i] = a; g.sz[i] = sz; g.k[i] = k; g.d[i] = dampFor(k); g.kind[i] = kind; g.ent[i] = ent; g.ph[i] = r() * 6.283;
-      // The first time, everything gathers out of a soft puff at the middle.
-      if (snap) { g.x[i] = x; g.y[i] = y; }   // placed below, once every home is known
-      else {
-        const gather = first && kind !== 0;   // the background grain is simply there
-        g.x[i] = gather ? this.cx + (x - this.cx) * 0.12 + gauss(r) * 18 : x; g.y[i] = gather ? this.cy + (y - this.cy) * 0.12 + gauss(r) * 18 : y;
+    // The hills summed at a spot, how much of that is late, and whose hill it mostly is.
+    const at = (u, v) => {
+      let f = 0, red = 0, top = -1, most = 0;
+      for (let j = 0; j < hills.length; j++) {
+        const h = hills[j], q = h.w * Math.exp(-((u - h.u) ** 2 + (v - h.v) ** 2) / h.s2);
+        f += q; if (h.late) red += q;
+        if (q > most) { most = q; top = j; }
       }
-      i++;
+      return { f, red, top };
     };
 
-    this.pos = new Map(); this.knotR = new Map(); this.entIndex = new Map(); this.lateIds = [];
+    // The pins: a square grid cut to a disc, so the turning never swings a corner out.
+    const reach = this.R * PIN.reach, half = Math.max(10, Math.round(reach / PIN.gap)), N = half * 2 + 1, gap = reach / half;
+    const pins = [];
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const u = (i - half) * gap, v = (j - half) * gap, q = Math.hypot(u, v) / reach;
+      if (q <= 1) pins.push([u, v, q, i * 0.3 + j * 0.2]);
+    }
+    const caps = knots.map((k) => dotOf(Math.max(PIN.cap[0], Math.min(PIN.cap[1], k.R * 0.3))));
+    const total = pins.length + caps.reduce((t, c) => t + c.length + 1, 0) + 8;
+    const g = group(total, ['kind', 'ent', 'own', 'fx', 'fy', 'pz', 'ox', 'oy']);
+    g.red = new Uint8Array(total);
+    let i = 0;
+    // A point of the board at (u, v) from now, lifted z, moved (ox, oy) on the screen.
+    const put = (u, v, z, ox, oy, a, sz, k, kind, ent) => {
+      const [x, y] = this.onBoard(u, v, z);
+      g.fx[i] = u; g.fy[i] = v; g.pz[i] = z; g.ox[i] = ox; g.oy[i] = oy;
+      g.hx[i] = x + ox; g.hy[i] = y + oy; g.a[i] = a; g.sz[i] = sz; g.k[i] = k; g.d[i] = dampFor(k);
+      g.kind[i] = kind; g.ent[i] = ent; g.own[i] = -1; g.ph[i] = r() * 6.283;
+      // The first time, everything unfolds out of a soft puff at the middle.
+      // (Arriving from another screen, it is placed below, once every home is known.)
+      const puff = first && !snap;
+      g.x[i] = puff ? this.cx + (g.hx[i] - this.cx) * 0.12 + gauss(r) * 18 : g.hx[i];
+      g.y[i] = puff ? this.by + (g.hy[i] - this.by) * 0.12 + gauss(r) * 18 : g.hy[i];
+      i++;
+    };
+    for (const [u, v, q, ph] of pins) {
+      const { f, red, top } = at(u, v);
+      const edge = Math.min(1, (1 - q) / 0.16);   // the rim of the board fades out
+      put(u, v, this.lift(f), 0, 0, (PIN.a0 + PIN.a1 * Math.min(1, f)) * edge, 1.2 + Math.min(1.2, f), 0.03, 6, -1);
+      g.ph[i - 1] = ph;   // pins breathe in a slow wave across the board
+      g.red[i - 1] = f > 0.12 && red > f * 0.5 ? 1 : 0;
+      g.own[i - 1] = f > 0.12 ? top : -1;
+    }
+    this.pinN = pins.length;
+
+    this.pos = new Map(); this.flat = new Map(); this.knotR = new Map(); this.entIndex = new Map(); this.lateIds = [];
     const caseIx = new Map(model.cases.map((c, k) => [c.id, k]));
     this.entCase = model.entries.map((en) => caseIx.get(en.caseId) ?? 0);
     // Only a case with open entries gets a pane: case index → its place in the stack, or -1.
@@ -411,39 +429,18 @@ export class Cloud {
     if (this.paneA.length !== model.cases.length) this.paneA = new Float32Array(model.cases.length).fill(1);
     const starts = new Map();
     model.entries.forEach((e, ei) => {
-      const { kr, R, disk, kx, ky, nodes, lines } = knots[ei];
-      this.pos.set(e.id, [kx, ky]);
+      const h = hills[ei], kr = rng(hash(e.id)), z = this.lift(at(h.u, h.v).f);
+      this.flat.set(e.id, [h.u, h.v, z]);
+      this.pos.set(e.id, this.onBoard(h.u, h.v, z));
       this.entIndex.set(e.id, ei);
-      if (e.dayDiff != null && e.dayDiff < 0) this.lateIds.push(e.id);
-      this.knotR.set(e.id, R);
-      starts.set(e.id, [i, nodes + lines]);
+      if (h.late) this.lateIds.push(e.id);
+      this.knotR.set(e.id, knots[ei].R);
+      starts.set(e.id, [i, caps[ei].length]);
       const dim = e.due == null ? 0.6 : 1;
-      // Its dot.
-      for (const [dx, dy, al] of disk) {
-        put(kx + dx, ky + dy, al * (0.9 + 0.1 * kr()) * dim, 1.15, 0.025 + kr() * 0.02, 3, ei);
-      }
-      put(kx, ky, 0, 1, 0.05, 4, ei);   // its centre, kept as a point (unseen) for the morph's count
+      // A small dot on its hill's top.
+      for (const [dx, dy, al] of caps[ei]) put(h.u, h.v, z, dx, dy, al * (0.9 + 0.1 * kr()) * dim, 1.15, 0.025 + kr() * 0.02, 3, ei);
+      put(h.u, h.v, z, 0, 0, 0, 1, 0.05, 4, ei);   // its centre, kept as a point (unseen) for the morph's count
     });
-    // The links: the same lines, belonging to both ends.
-    const linkStart = i;
-    // Each line's first, middle and last points (see frame(): once its points
-    // have settled, the line is stroked between its ends, and they step aside).
-    const L3 = new Int32Array(links.length * 3), Lx = new Float32Array(links.length);
-    links.forEach((c, li) => {
-      L3[li * 3] = i; L3[li * 3 + 1] = i + (linkN[li] >> 1); L3[li * 3 + 2] = i + linkN[li] - 1;
-      Lx[li] = 0.5 / Math.max(1, linkN[li] - 1);
-      const lr = rng((c.a * 7919 + c.b * 104729) ^ 0x2545f491);
-      const dim = model.entries[c.a].due == null && model.entries[c.b].due == null ? 0.6 : 1;
-      // Evenly along it, on it exactly, all on one spring: a solid line.
-      for (let j = 0; j < linkN[li]; j++) {
-        const u = (j + 0.5) / linkN[li];
-        const [px, py] = onCurve(c, u);
-        put(px, py, (c.same ? LINE.a : LINE.crossA) * (0.92 + 0.08 * lr()) * dim, 1.1, 0.035, 5, -1);
-        g.la[i - 1] = c.a + 1; g.lb[i - 1] = c.b + 1; g.lu[i - 1] = u; g.li[i - 1] = li;
-      }
-    });
-    const linkSpan = [linkStart, i - linkStart];
-    this.links = { n: links.length, at: L3, ext: Lx, dev: new Float32Array(links.length), settle: new Float32Array(links.length), a: new Float32Array(links.length), ends: new Float32Array(links.length * 4) };
     g.n = i;
     this.cloud = g;
     if (snap) {
@@ -457,7 +454,7 @@ export class Cloud {
     if (keep && !first) {
       /* An entry gone (closed, deleted, out of the filter): its points are the
          makings of whatever is new, and any not needed fly into the nearest
-         part of the cloud and join it. Nothing simply vanishes. */
+         part of the board and join it. Nothing simply vanishes. */
       const spare = [];
       for (const [id, [s0, n0]] of oldStart) {
         // An entry that stays keeps its first points and its centre; one
@@ -466,8 +463,6 @@ export class Cloud {
         const [q0, q1] = kept ? [s0 + Math.min(n0, kept[1]), s0 + n0 - 1] : [s0, s0 + n0];
         for (let q = q0; q <= q1 && q < old.n; q++) if (old.m[q] >= 0.03) spare.push(q);
       }
-      const ol = this.linkSpan;
-      if (ol) for (let q = ol[0] + Math.min(ol[1], linkSpan[1]); q < ol[0] + ol[1] && q < old.n; q++) if (old.m[q] >= 0.03) spare.push(q);
       const spr = rng(Date.now() ^ 0x5f3759df);
       for (let q = spare.length - 1; q > 0; q--) { const j = (spr() * (q + 1)) | 0; const t = spare[q]; spare[q] = spare[j]; spare[j] = t; }
       let si = 0;
@@ -477,7 +472,8 @@ export class Cloud {
         for (let j = 0; j < Math.min(n, o[1]); j++) { g.x[s + j] = old.x[o[0] + j]; g.y[s + j] = old.y[o[0] + j]; g.vx[s + j] = old.vx[o[0] + j]; g.vy[s + j] = old.vy[o[0] + j]; }
         g.x[s + n] = old.x[o[0] + o[1]]; g.y[s + n] = old.y[o[0] + o[1]];
       }
-      for (let j = 0; j < Math.min(old.n, g.n) && g.kind[j] < 3 && old.kind[j] === g.kind[j]; j++) { g.x[j] = old.x[j]; g.y[j] = old.y[j]; }
+      // The pins stay where they were, and rise or settle into the new hills.
+      if (oldPins === this.pinN) for (let j = 0; j < this.pinN; j++) { g.x[j] = old.x[j]; g.y[j] = old.y[j]; g.vx[j] = old.vx[j]; g.vy[j] = old.vy[j]; }
       // A new entry: the sentence that was typed for it becomes it (the one
       // nearest where those points went); any other condenses where it lands.
       const fresh = [...starts.keys()].filter((id) => !oldStart.has(id));
@@ -492,7 +488,7 @@ export class Cloud {
         const [s, n] = starts.get(id);
         if (id === heir) {
           for (let j = 0; j <= n; j++) { const q = (j * p.n / (n + 1)) | 0; g.x[s + j] = p.x[q]; g.y[s + j] = p.y[q]; g.vx[s + j] = p.vx[q]; g.vy[s + j] = p.vy[q]; }
-          // More letters than the knot has points: the rest fold into it and fade.
+          // More letters than the dot has points: the rest fold into it and fade.
           if (p.n > n + 1) {
             for (let q = 0; q < p.n; q++) {
               if (q % Math.ceil(p.n / (p.n - n - 1)) !== 0) continue;
@@ -508,21 +504,12 @@ export class Cloud {
         }
       }
       if (heir != null) { p.n = 0; this.pendTo = null; }
-      // The case lines: the old ones' points move to the new ones; any more
-      // are made of what went, or condense where they land.
-      for (let j = 0; j < linkSpan[1]; j++) {
-        const t = linkSpan[0] + j;
-        if (ol && j < ol[1]) { const q = ol[0] + j; g.x[t] = old.x[q]; g.y[t] = old.y[q]; g.vx[t] = old.vx[q] * 0.5; g.vy[t] = old.vy[q] * 0.5; }
-        else if (si < spare.length) { const q = spare[si++]; g.x[t] = old.x[q]; g.y[t] = old.y[q]; }
-        else { g.x[t] = g.hx[t] + gauss(cr) * 20; g.y[t] = g.hy[t] + gauss(cr) * 20; }
-      }
       if (si < spare.length) {
-        const near = homesNear(g.n, (j) => [g.hx[j], g.hy[j]], (j) => g.kind[j] !== 0, spr);
+        const near = homesNear(g.n, (j) => [g.hx[j], g.hy[j]], (j) => g.a[j] > 0.03, spr);
         for (; si < spare.length; si++) { const q = spare[si], t = near(old.x[q], old.y[q]); if (t >= 0) this.merge(old.x[q], old.y[q], t, spr); }
       }
     }
     this.entStart = starts;
-    this.linkSpan = linkSpan;
     this.cloud = g;
   }
 
@@ -600,9 +587,9 @@ export class Cloud {
     })).filter((pn) => this.paneSlot[pn.k] >= 0);   // only cases with open entries
     const spots = new Map();
     this.model.entries.forEach((en, ei) => {
-      const at = this.pos.get(en.id); if (!at) return;
+      const at = this.flat.get(en.id); if (!at) return;
       const P = G.per[this.entCase[ei]];
-      spots.set(en.id, this.layerProj(G, at[0] - this.cx, at[1] - this.cy, P.cs, P.sn, P.dy));
+      spots.set(en.id, this.layerProj(G, at[0], at[1], P.cs, P.sn, P.dy));
     });
     return { panes, spots };
   }
@@ -774,6 +761,7 @@ export class Cloud {
   loop(now) {
     this.raf = requestAnimationFrame(this.loop);
     this.frame(now);
+    this.onFrame?.();
   }
 
   frame(now) {
@@ -808,60 +796,46 @@ export class Cloud {
     this.hover += ((hEi >= 0 ? 1 : 0) - this.hover) * 0.16;
     const hv = this.hover > 0.005 ? this.hover : 0, hiEi = this.hoverEi;
 
-    // The cloud.
+    // The board, turned as it is now.
+    this.turn();
     const g = this.cloud;
-    const LK = this.links || { n: 0 };
-    if (LK.n) LK.dev.fill(0);
+    const bl = lay ? ease(lp) : 0;   // how far the entries have gone over to their panes
+    const S = this.bs, yc = this.yc, ys = this.ys, cT = PIN.cos, sT = PIN.sin, bx = this.cx, by = this.by, rim = this.R * PIN.reach;
     for (let i = 0; i < g.n; i++) {
-      const kind = g.kind[i];
-      const drift = kind === 1 ? 2.2 : kind === 0 ? 2.6 : 0.9;
-      // An entry's points sway together, so its dot keeps its shape.
-      const ph = kind === 3 ? g.ent[i] * 1.7 : g.ph[i];
-      let tx, ty;
-      if (kind === 5) {
-        // A line sways between its two ends' sways, so it stays straight and on them.
-        const pa = (g.la[i] - 1) * 1.7, pb = (g.lb[i] - 1) * 1.7, u = g.lu[i];
-        tx = g.hx[i] + ((1 - u) * Math.sin(T * 0.5 + pa) + u * Math.sin(T * 0.5 + pb)) * drift * amp;
-        ty = g.hy[i] + ((1 - u) * Math.cos(T * 0.42 + pa * 1.3) + u * Math.cos(T * 0.42 + pb * 1.3)) * drift * amp;
-      } else { tx = g.hx[i] + Math.sin(T * 0.5 + ph) * drift * amp; ty = g.hy[i] + Math.cos(T * 0.42 + ph * 1.3) * drift * amp; }
-      if (drag && g.ent[i] === dragEi) { tx += drag.dx; ty += drag.dy; }
-      const hot = hv && g.ent[i] === hiEi;
-      if (hot) ty -= 4 * hv;
-      // On its case's pane. A link between two cases has no pane: it fades.
-      let pk = -1, cross = false;
-      if (lay) {
-        if (kind === 5) { const ca = this.entCase[g.la[i] - 1], cb = this.entCase[g.lb[i] - 1]; pk = ca ?? -1; cross = ca !== cb; }
-        else if (g.ent[i] >= 0) pk = this.entCase[g.ent[i]] ?? -1;
-        if (pk >= 0) { const P = lay.per[pk]; [tx, ty] = this.layerProj(lay, tx - this.cx, ty - this.cy, P.cs, P.sn, P.dy); }
+      const kind = g.kind[i], ent = g.ent[i], u = g.fx[i], v = g.fy[i], ox = g.ox[i], oy = g.oy[i];
+      const depth = u * ys + v * yc;   // toward the eye
+      // A pin breathes with its neighbours, in a slow wave across the board.
+      const z = kind === 6 ? g.pz[i] * (1 + 0.06 * amp * Math.sin(T * 0.8 + g.ph[i])) : g.pz[i];
+      let tx = bx + (u * yc - v * ys) * S + ox, ty = by + (depth * cT - z * sT) * S + oy;
+      g.hx[i] = tx; g.hy[i] = ty;   // its home as it is now (merge() and the next screen read it)
+      let pk = -1;
+      if (ent >= 0) {
+        // An entry's points sway together, so its dot keeps its shape.
+        const ph = ent * 1.7;
+        tx += Math.sin(T * 0.5 + ph) * 0.9 * amp; ty += Math.cos(T * 0.42 + ph * 1.3) * 0.9 * amp;
+        if (drag && ent === dragEi) { tx += drag.dx; ty += drag.dy; }
+        if (hv && ent === hiEi) ty -= 4 * hv;
+        // Layers: off the board and onto its case's pane.
+        if (lay) {
+          pk = this.entCase[ent] ?? -1;
+          if (pk >= 0) { const P = lay.per[pk]; const [lx, ly] = this.layerProj(lay, u + ox, v + oy, P.cs, P.sn, P.dy); tx += (lx - tx) * bl; ty += (ly - ty) * bl; }
+        }
       }
-      // A case line: it stays lit while either end is hovered, and steps out
-      // of the way while either end is dragged.
-      const lk = kind === 5, ends = lk ? [g.la[i] - 1, g.lb[i] - 1] : null;
       g.vx[i] = g.vx[i] * g.d[i] + (tx - g.x[i]) * g.k[i]; g.vy[i] = g.vy[i] * g.d[i] + (ty - g.y[i]) * g.k[i];
       g.x[i] += g.vx[i]; g.y[i] += g.vy[i];
-      if (lk) {
-        const li = g.li[i], d = Math.abs(g.x[i] - tx) + Math.abs(g.y[i] - ty);
-        if (d > LK.dev[li]) LK.dev[li] = d;
-        if (i === LK.at[li * 3]) { LK.ends[li * 4] = tx; LK.ends[li * 4 + 1] = ty; }
-        else if (i === LK.at[li * 3 + 2]) { LK.ends[li * 4 + 2] = tx; LK.ends[li * 4 + 3] = ty; }
-      }
       let a = g.a[i] * this.cloudDim;
-      if (lk && drag && (ends[0] === dragEi || ends[1] === dragEi)) a *= 0.1;
-      if (hv) a = hot ? Math.min(1, a + (Math.min(1, a * 1.6 + 0.12) - a) * hv) : lk && (ends[0] === hiEi || ends[1] === hiEi) ? a : a * (1 - HOVER_DIM * hv);
+      if (kind === 6) a *= 0.78 + 0.22 * Math.max(0, Math.min(1, (depth / rim + 1) / 2));   // the near side a little brighter
+      // Hover: the dot brightens, its own hill stays as it is, the rest steps back.
+      if (hv) a = ent >= 0 && ent === hiEi ? Math.min(1, a + (Math.min(1, a * 1.6 + 0.12) - a) * hv) : kind === 6 && g.own[i] === hiEi ? a : a * (1 - HOVER_DIM * hv);
       if (L.on > 0.01) { const d = Math.hypot(g.x[i] - L.x, g.y[i] - L.y); if (d < L.r) a = a + (g.a[i] - a) * L.on; }
-      // While an entry is open the field thins to a faint ground; its own knot goes entirely.
-      if (opening) a *= g.ent[i] === openEi ? 1 - e : fadeCloud;
-      if (lay) { if (cross) a *= 1 - lp; if (pk >= 0) a *= 1 - (1 - this.paneA[pk]) * lp; }
+      // While an entry is open the board thins to a faint ground; its own dot goes entirely.
+      if (opening) a *= ent >= 0 && ent === openEi ? 1 - e : fadeCloud;
+      // The panes carry only the entries.
+      if (lay) a *= kind === 6 ? 1 - lp : pk >= 0 ? 1 - (1 - this.paneA[pk]) * lp : 1;
       g.m[i] = a;
-      if (lk && i === LK.at[g.li[i] * 3 + 1]) LK.a[g.li[i]] = a;
     }
-
-    // A line whose points all sit on it is drawn as one stroke instead: evenly
-    // spaced points a pixel apart beat against the pixel grid in streaks.
-    for (let li = 0; li < LK.n; li++) {
-      const to = LK.dev[li] < 0.75 ? 1 : 0;
-      LK.settle[li] += (to - LK.settle[li]) * 0.2;
-    }
+    // Where each entry's hilltop is now: its tracker, its name and the mouse go by it.
+    for (const [id, f] of this.flat) { const q = this.pos.get(id); q[0] = bx + (f[0] * yc - f[1] * ys) * S; q[1] = by + ((f[0] * ys + f[1] * yc) * cT - f[2] * sT) * S; }
 
     // The opened entry.
     const dg = this.detail;
@@ -909,41 +883,24 @@ export class Cloud {
       }
     }
 
-    // Points: one path per opacity band. The cloud goes through the camera.
-    ctx.fillStyle = INK;
+    // Points: one path per opacity band; the pins of a late hill in red.
     for (const grp of [g, f, dg, p]) for (let i = 0; i < grp.n; i++) grp.band[i] = grp.m[i] < 0.03 ? 255 : Math.min(BANDS - 1, Math.floor(grp.m[i] * BANDS));
-    for (let i = 0; i < g.n; i++) {
-      if (g.kind[i] !== 5) continue;
-      const m = g.m[i] * (1 - LK.settle[g.li[i]]);
-      g.band[i] = m < 0.03 ? 255 : Math.min(BANDS - 1, Math.floor(m * BANDS));
-    }
-    if (LK.n) {
-      ctx.strokeStyle = INK; ctx.lineWidth = 1.1;
+    for (let i = 0; i < this.pinN; i++) if (g.red[i] && g.band[i] !== 255) g.band[i] += BANDS;
+    for (let pass = 0; pass < 2; pass++) {
+      ctx.fillStyle = pass ? LATE : INK;
+      const end = pass ? this.pinN : g.n;
       for (let b = 0; b < BANDS; b++) {
         ctx.globalAlpha = (b + 0.6) / BANDS;
         ctx.beginPath();
-        let any = false;
-        for (let li = 0; li < LK.n; li++) {
-          const m = LK.a[li] * LK.settle[li];
-          if (m < 0.03 || Math.min(BANDS - 1, Math.floor(m * BANDS)) !== b) continue;
-          const E = LK.ends, q = li * 4, x0 = E[q], y0 = E[q + 1], x1 = E[q + 2], y1 = E[q + 3], k = LK.ext[li];
-          ctx.moveTo(x0 + (x0 - x1) * k, y0 + (y0 - y1) * k); ctx.lineTo(x1 + (x1 - x0) * k, y1 + (y1 - y0) * k);
-          any = true;
+        const want = b + pass * BANDS;
+        for (let i = 0; i < end; i++) {
+          if (g.band[i] !== want) continue;
+          const s = g.sz[i];
+          ctx.rect(g.x[i] - s / 2, g.y[i] - s / 2, s, s);
         }
-        if (any) ctx.stroke();
+        if (!pass) for (const grp of [f, dg, p]) for (let i = 0; i < grp.n; i++) { if (grp.band[i] !== b) continue; const s = grp.sz[i]; ctx.rect(grp.x[i] - s / 2, grp.y[i] - s / 2, s, s); }
+        ctx.fill();
       }
-      ctx.lineWidth = 1;
-    }
-    for (let b = 0; b < BANDS; b++) {
-      ctx.globalAlpha = (b + 0.6) / BANDS;
-      ctx.beginPath();
-      for (let i = 0; i < g.n; i++) {
-        if (g.band[i] !== b) continue;
-        const s = g.sz[i], x = g.x[i], y = g.y[i];
-        ctx.rect(x - s / 2, y - s / 2, s, s);
-      }
-      for (const grp of [f, dg, p]) for (let i = 0; i < grp.n; i++) { if (grp.band[i] !== b) continue; const s = grp.sz[i]; ctx.rect(grp.x[i] - s / 2, grp.y[i] - s / 2, s, s); }
-      ctx.fill();
     }
     ctx.globalAlpha = 1;
 
@@ -965,17 +922,18 @@ export class Cloud {
     const flat = 1 - this.layersV;
     if (flat > 0.01) ruledRect(ctx, x0, y0, x1, y1, flat, { boxA: 0.12, ticks: false, cross: false, corners: 0.3 });   // a faint square, its corners stronger
     if (this.lay) this.drawPanes(ctx);
-    // Time rings and the now cross, in the field only.
+    // Time rings, lying on the board, and the now cross at its middle, in the field only.
     const ringA = (1 - e) * (this.rings ? 1 : 0) * (1 - HOVER_DIM * this.hover) * flat;
     if (ringA > 0.02) {
       ctx.setLineDash([1.4, 4]);
       ctx.strokeStyle = `rgba(236,236,232,${0.32 * ringA})`;
-      for (const rn of this.ringRn) { ctx.beginPath(); ctx.arc(this.cx, this.cy, rn * this.R, 0, 6.283); ctx.stroke(); }
+      for (const rn of this.ringRn) { const r = rn * this.R * this.bs; ctx.beginPath(); ctx.ellipse(this.cx, this.by, r, r * PIN.cos, 0, 0, 6.283); ctx.stroke(); }
       ctx.setLineDash([]);
     }
     if (e < 0.98) {
+      const X = this.cx, Y = this.by;
       ctx.strokeStyle = `rgba(236,236,232,${0.5 * (1 - e) * flat})`;
-      ctx.beginPath(); ctx.moveTo(this.cx - 6, this.cy); ctx.lineTo(this.cx + 6, this.cy); ctx.moveTo(this.cx, this.cy - 6); ctx.lineTo(this.cx, this.cy + 6); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(X - 6, Y); ctx.lineTo(X + 6, Y); ctx.moveTo(X, Y - 4); ctx.lineTo(X, Y + 4); ctx.stroke();
     }
   }
 
@@ -1027,7 +985,7 @@ export class Cloud {
     });
   }
 
-  /* Trackers, links, the lens, the ghost of a new entry, the opened entry's steps. */
+  /* Trackers, the lines between them, the lens, the ghost of a new entry, the opened entry's steps. */
   drawMarks(ctx, e) {
     // Arriving from another screen, the marks wait for their points to land.
     const fieldA = (1 - e) * Math.max(0, Math.min(1, ((this.arriveT ?? 1) - 0.55) / 0.45)) * (1 - this.layersV);   // no field marks on the panes
@@ -1095,7 +1053,7 @@ export class Cloud {
       }
       // Where a new entry will land.
       if (this.ghost) {
-        const { x, y, from } = this.ghost;
+        const { deg, rn, from } = this.ghost, [x, y] = this.polar(deg, rn);   // it turns with the board
         ctx.setLineDash([2, 4]); ctx.strokeStyle = 'rgba(236,236,232,0.45)';
         ctx.beginPath(); ctx.moveTo(from[0], from[1]); ctx.lineTo(x, y + 20); ctx.stroke(); ctx.setLineDash([]);
         ctx.strokeStyle = 'rgba(236,236,232,0.85)';

@@ -1,9 +1,10 @@
 /**
  * Condense.jsx — the cloud, which is the dashboard.
  *
- * The archive as one field of points in a square frame (lib/condense/engine.js):
- * the middle is now, distance out is time until due, direction is the case.
- * High-priority entries carry trackers joined by lines.
+ * The archive as a board of pins in a square frame, tipped back and turning
+ * slowly (lib/condense/engine.js): the middle is now, distance out is time until
+ * due, direction is the case, and every entry raises a hill. High-priority
+ * entries carry trackers joined by lines; their names ride along as it turns.
  *
  *   tap a cloud      zoom into it: its own cloud, its steps as smaller clouds
  *                    around it, and its details on the side
@@ -164,6 +165,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const [rings, setRings] = useState(() => readStr(RINGS_KEY, 'on') === 'on');
   const [layers, setLayers] = useState(() => readStr(VIEW_KEY, 'flat') === 'layers');
   const [pane, setPane] = useState(-1);             // the case (its index) whose pane is under the mouse
+  const [turn, setTurn] = useState(0);              // bumps every few seconds while the board turns: names placed afresh
 
   const slots = useMemo(() => laterSlots(now), [now]);
   const preview = useMemo(() => (text.trim() ? readLine(text, model, now, open?.caseId) : null), [text, model, now, open?.caseId]);
@@ -292,21 +294,21 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
 
   /* ------------------------------- writing -------------------------------- */
 
-  const landingOf = useCallback((read) => {
-    const cloud = engine.current;
+  // Where a sentence will land: its direction and distance from now, and where that is on the screen now (the board turns).
+  const landingAt = useCallback((read) => {
     const kase = S.current.model.cases.find((c) => c.id === read.caseId);
-    const rn = read.due == null ? 0.97 : rnFor(read.due, Date.now());
-    return cloud.polar(kase ? kase.angle : 0, rn);
+    return [kase ? kase.angle : 0, read.due == null ? 0.97 : rnFor(read.due, Date.now())];
   }, []);
+  const landingOf = useCallback((read) => engine.current.polar(...landingAt(read)), [landingAt]);
 
   // The ghost tracker: where the sentence will land, while it is being typed.
   useEffect(() => {
     const cloud = engine.current;
     if (!preview || !preview.caseId || mode !== 'field') { cloud.ghost = null; return; }
-    const [x, y] = landingOf(preview);
+    const [deg, rn] = landingAt(preview), [x, y] = landingOf(preview);
     const box = writeRef.current?.querySelector('.cd-write__field')?.getBoundingClientRect();
-    cloud.ghost = { x, y, from: box ? [box.right - 6, box.top] : [x, y + 120] };
-  }, [preview, mode, landingOf, plotted]);
+    cloud.ghost = { deg, rn, from: box ? [box.right - 6, box.top] : [x, y + 120] };
+  }, [preview, mode, landingAt, landingOf, plotted]);
 
   const submit = useCallback(async (ev) => {
     ev?.preventDefault();
@@ -552,7 +554,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     let right = x >= cloud.cx - 4;
     if (right && x + s / 2 + 34 + tw > size.w - 12) right = false;
     else if (!right && x - s / 2 - 34 - tw < 12) right = true;
-    return { e, x, s, right, ax: right ? x + s / 2 + 34 : x - s / 2 - 34, top: y - s / 2 - 23, top0: y - s / 2 - 23, num: model.entries.indexOf(e) + 1 };
+    return { e, x, y, s, right, ax: right ? x + s / 2 + 34 : x - s / 2 - 34, top: y - s / 2 - 23, top0: y - s / 2 - 23, num: model.entries.indexOf(e) + 1 };
   };
   const tagBox = (e) => { const [x, y] = cloud.knotOf(e.id); const s = cloud.trackSize(e.id); return { id: e.id, x0: x - s / 2 - 8, x1: x + s / 2 + 8, y0: y - s / 2, y1: y + s / 2 }; };
   const trackLabels = useMemo(() => {
@@ -562,7 +564,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     const boxes = tracked.map(tagBox);
     for (const it of items) { placeTag(it, placed, boxes, size.w); placed.push(it); }
     return items;
-  }, [ready, tracked, plotted, model]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, tracked, plotted, model, turn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A hovered entry that is not tracked shows its tracker while the mouse is on it.
   const hoverLabel = useMemo(() => {
@@ -583,6 +585,33 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
     cloud.labelSide = new Map(all.map((t) => [t.e.id, t.right]));
     cloud.labelDx = new Map(all.map((t) => [t.e.id, Math.abs(t.ax - t.ax0)]));
   }, [trackLabels, hoverLabel, cloud]);
+
+  /* The board turns. Every few seconds the names are placed afresh (not while
+     a hand is on the field); in between, each rides along with its node. */
+  useEffect(() => {
+    const t = setInterval(() => {
+      const cloud = engine.current, st = S.current;
+      if (cloud && !cloud.calm && st.mode === 'field' && !st.layers && !G.current && cloud.hoverId == null) setTurn((n) => n + 1);
+    }, 3000);
+    return () => clearInterval(t);
+  }, []);
+  const riders = useRef([]);
+  useLayoutEffect(() => {
+    const root = rootRef.current, cloud = engine.current;
+    if (!root || !cloud) return;
+    const list = hoverLabel ? [...trackLabels, hoverLabel] : trackLabels;
+    riders.current = list.map((t) => ({ id: t.e.id, x: t.x, y: t.y, was: '', el: root.querySelector(`.cd-tag.is-track[data-id="${CSS.escape(String(t.e.id))}"]`) }));
+    const ride = () => {
+      for (const r of riders.current) {
+        if (!r.el) continue;
+        const [x, y] = cloud.knotOf(r.id);
+        const t = `${(x - r.x).toFixed(1)}px ${(y - r.y).toFixed(1)}px`;
+        if (t !== r.was) { r.el.style.translate = t; r.was = t; }
+      }
+    };
+    cloud.onFrame = ride;
+    ride();
+  });
 
   // Ring names step aside for trackers' names.
   const clearOfTracks = (x, y, w) => !trackLabels.some((t) => {
@@ -635,12 +664,13 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
       {/* The field's readouts. */}
       {ready && inField && !layers ? (
         <div className="cd-fieldmarks" aria-hidden="true">
-                                        <div className="cd-l cd-bright cd-center" style={{ left: cloud.cx - 50, top: cloud.cy + 12 }}>NOW</div>
+                                        <div className="cd-l cd-bright cd-center" style={{ left: cloud.cx - 50, top: cloud.by + 9 }}>NOW</div>
           {rings ? RINGS.map((r, k) => {
-            const rr = (cloud.ringRn[k] || 0) * cloud.R;
-            // The first of a few angles where the name does not sit on a tracker's.
-            const a = [-0.98, -2.16, 0.98, 2.16].find((t) => clearOfTracks(cloud.cx + Math.cos(t) * rr + 6, cloud.cy + Math.sin(t) * rr - 16, r.label.length * 10)) ?? -0.98;
-            return <div key={r.label} className="cd-l cd-dim cd-ring" style={{ left: cloud.cx + Math.cos(a) * rr + 6, top: cloud.cy + Math.sin(a) * rr - 16 }}>{r.label}</div>;
+            // On the ring as it lies on the board: the first of a few angles where the name does not sit on a tracker's.
+            const at = (t) => { const [x, y] = cloud.ringPoint(cloud.ringRn[k] || 0, t); return [x + 6, y - 16]; };
+            const a = [-0.98, -2.16, 0.98, 2.16].find((t) => clearOfTracks(...at(t), r.label.length * 10)) ?? -0.98;
+            const [x, y] = at(a);
+            return <div key={r.label} className="cd-l cd-dim cd-ring" style={{ left: x, top: y }}>{r.label}</div>;
           }) : null}
         </div>
       ) : null}

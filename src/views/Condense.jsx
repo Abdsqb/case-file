@@ -6,8 +6,9 @@
  * due, direction is the case, and every entry raises a hill. High-priority
  * entries carry trackers joined by lines; their names ride along as it turns.
  *
- *   mouse on it      the board lies flat, seen from above (2D), and holds still,
- *                    so how far each entry is from now reads true
+ *   mouse on it      the board lies flat at once, seen from above (2D), and
+ *                    holds still, so how far each entry is from now reads true;
+ *                    NOW and the rings' names show only then
  *   tap a cloud      zoom into it: its own cloud, its steps as smaller clouds
  *                    around it, and its details on the side
  *   drag a cloud     a ruler of days; let go on one to move it there
@@ -27,7 +28,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import '@fontsource-variable/manrope';
 import '../condense.css';
 import { createSubtask, createTask, deleteTask, updateTask } from '../lib/api.js';
-import { Cloud } from '../lib/condense/engine.js';
+import { Cloud, FLAT_MS } from '../lib/condense/engine.js';
 import { give } from '../lib/condense/handoff.js';
 import { buildModel, dayLabel, dueText, laterSlots, noonOf, readLine, rnFor, startOfDay, DAY } from '../lib/condense/model.js';
 import * as clerk from '../lib/clerk.js';
@@ -169,6 +170,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const [pane, setPane] = useState(-1);             // the case (its index) whose pane is under the mouse
   const [turn, setTurn] = useState(0);              // bumps every few seconds while the board turns: names placed afresh
   const flatOn = useRef(false);                     // the board lies flat (2D) while the mouse is on the field
+  const [flatView, setFlatView] = useState(false);  // the same, for what is drawn: NOW and the rings' names show only then
   const flatTimer = useRef(0);
 
   const slots = useMemo(() => laterSlots(now), [now]);
@@ -208,7 +210,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   useEffect(() => {
     engine.current.setLayers(layers);
     if (!layers) setPane(-1);
-    else { flatOn.current = false; engine.current.setFlat(false); }
+    else { flatOn.current = false; setFlatView(false); engine.current.setFlat(false); }
   }, [layers]);
 
   /* The opened entry keeps up with its data: a step added or ticked, or gone. */
@@ -434,9 +436,10 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
   const flatten = (on) => {
     if (flatOn.current === on || !engine.current) return;
     flatOn.current = on;
+    setFlatView(on);
     engine.current.setFlat(on);
     clearTimeout(flatTimer.current);
-    flatTimer.current = setTimeout(() => setTurn((n) => n + 1), 760);
+    flatTimer.current = setTimeout(() => setTurn((n) => n + 1), FLAT_MS + 60);
   };
   const unhover = () => { if (engine.current) { engine.current.hoverId = null; engine.current.paneHover = -1; } setHotId(null); setPane(-1); };
   const paneOn = (k) => { if (engine.current) engine.current.paneHover = k; setPane(k); };
@@ -691,7 +694,7 @@ export default function Condense({ projects, now, onMutate, onGo, onOpenCase }) 
 
       {/* The field's readouts. */}
       {ready && inField && !layers ? (
-        <div className="cd-fieldmarks" aria-hidden="true">
+        <div className={`cd-fieldmarks${flatView ? '' : ' is-tipped'}`} aria-hidden="true">
                                         <div className="cd-l cd-bright cd-center" data-ride="now" data-x={cloud.cx} data-y={cloud.by} style={{ left: cloud.cx - 50, top: cloud.by + 9 }}>NOW</div>
           {rings ? RINGS.map((r, k) => {
             // On the ring as it lies on the board: the first of a few angles where the name does not sit on a tracker's.

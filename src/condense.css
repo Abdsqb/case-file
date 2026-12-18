@@ -377,6 +377,8 @@ html.motion-reduced .cd-tag.is-step { animation: none; }
 .cd.is-hovering .cd-fieldmarks,
 .cd.is-hovering .cd-side { opacity: 0.4; }
 .cd-fieldmarks, .cd-side { transition: opacity 0.25s ease; }
+/* Tipped back (3D), NOW and the rings' names are put away; they show once the board lies flat. */
+.cd .cd-fieldmarks.is-tipped { opacity: 0; }
 /* The fade-in must not hold opacity at 1 once it has run, or nothing above can dim them. */
 .cd .cd-tag.is-track, .cd .cd-side, .cd .cd-fieldmarks { animation-fill-mode: backwards; }
 

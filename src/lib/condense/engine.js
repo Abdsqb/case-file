@@ -3,7 +3,8 @@
  *
  * The field: a square frame; inside it the archive as a board of pins, seen
  * at a slant and turning slowly with the clock. With the mouse on the field
- * it lies flat and holds still, seen from straight above (setFlat). The middle is now, the
+ * it lies flat in a quarter of a second and holds still, seen from straight
+ * above (setFlat); the board carries its pins, so they go with it at once. The middle is now, the
  * distance out is time until due, the direction is the case. Every entry
  * pushes the pins round it up into a soft hill (wider the more is written in
  * it, taller if it is high priority) with a small dot on its top; a late
@@ -124,7 +125,10 @@ export function homesNear(n, at, use, r) {
    stands; a0, a1 a pin's brightness on the flat and at a hilltop; cap the
    radius of the dot on a hilltop (px, least and most); yaw0 where the turn
    starts from; flatMs how long it takes to lie flat (setFlat) or tip back. */
-const PIN = { tilt: 0.95, turn: 0.015, gap: 14, reach: 1.06, scale: 0.92, drop: 0.05, lift: 0.36, width: 2.4, high: 1.4, a0: 0.2, a1: 0.6, cap: [2.6, 4], yaw0: -0.3, flatMs: 700 };
+const PIN = { tilt: 0.95, turn: 0.015, gap: 14, reach: 1.06, scale: 0.92, drop: 0.05, lift: 0.24, width: 2.4, high: 1.4, a0: 0.2, a1: 0.6, cap: [2.6, 4], yaw0: -0.3, flatMs: 240 };
+export const FLAT_MS = PIN.flatMs;
+// Lying flat or tipping back starts at full speed and settles, so it answers the mouse at once.
+const outEase = (t) => 1 - (1 - t) ** 3;
 
 /* Layers: the field tipped back and pulled apart into a pane per case, each
    turned so its own slice of the field faces the eye. tilt and yaw in
@@ -320,7 +324,7 @@ export class Cloud {
 
   /** The board as it is now: how far it lies flat, its tilt and middle, and its turn, which slows to a stop while it lies flat. Still for reduced motion. */
   turn(now = performance.now()) {
-    this.flatV = this.flatFrom + (this.flatT - this.flatFrom) * ease(Math.min(1, Math.max(0, now - this.flatAt) / PIN.flatMs));
+    this.flatV = this.flatFrom + (this.flatT - this.flatFrom) * outEase(Math.min(1, Math.max(0, now - this.flatAt) / PIN.flatMs));
     const tilt = PIN.tilt * (1 - this.flatV);
     this.tc = Math.cos(tilt); this.ts = Math.sin(tilt);
     if (this.field) this.by = this.cy + this.field.side * PIN.drop * (1 - this.flatV);
@@ -335,7 +339,7 @@ export class Cloud {
     const t = on ? 1 : 0;
     if (t === this.flatT) return;
     const now = performance.now();
-    this.flatFrom = this.flatFrom + (this.flatT - this.flatFrom) * ease(Math.min(1, Math.max(0, now - this.flatAt) / PIN.flatMs));
+    this.flatFrom = this.flatFrom + (this.flatT - this.flatFrom) * outEase(Math.min(1, Math.max(0, now - this.flatAt) / PIN.flatMs));
     this.flatT = t; this.flatAt = now;
   }
 
@@ -828,6 +832,8 @@ export class Cloud {
       // A pin breathes with its neighbours, in a slow wave across the board.
       const z = kind === 6 ? g.pz[i] * (1 + 0.06 * amp * Math.sin(T * 0.8 + g.ph[i])) : g.pz[i];
       let tx = bx + (u * yc - v * ys) * S + ox, ty = by + (depth * cT - z * sT) * S + oy;
+      // The board carries its points: a turn or a tip moves them with it at once, and the spring takes up only the rest.
+      g.x[i] += tx - g.hx[i]; g.y[i] += ty - g.hy[i];
       g.hx[i] = tx; g.hy[i] = ty;   // its home as it is now (merge() and the next screen read it)
       let pk = -1;
       if (ent >= 0) {
